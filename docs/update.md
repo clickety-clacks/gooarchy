@@ -35,5 +35,55 @@ new pacman log entries.
 installs a different Gooarchy version, it then applies the newly received source through
 `gooarchy source update`. With local edits this merges and rebuilds the tools. An ordinary package
 upgrade with no local edits uses the packaged build. If the source merge or rebuild fails after
-package updates, the updater reports that separately. Resolve the source error and use
-`gooarchy source update` to finish applying the new tool source.
+package updates, the updater reports that separately.
+
+## First update from the November 13, 2026 release
+
+The updater that starts the transaction still comes from the previous release. If it fails with
+Git's “detected dubious ownership” error for `/var/lib/gooarchy/source`, rerun it with Git's
+ownership exception scoped to that repository and invocation:
+
+```sh
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory \
+  GIT_CONFIG_VALUE_0=/var/lib/gooarchy/source gooarchy update
+```
+
+When the transaction succeeds, `gooarchy source status` reports the received release and the
+active installed commit. Without local edits the package hook activates the packaged build. If
+the package hook reports that local edits kept the new release pending, run the newly installed
+package's source command as your regular user:
+
+```sh
+/usr/lib/gooarchy/tools/base/gooarchy-source update
+gooarchy source status
+```
+
+The new source command merges and rebuilds the edited tools. Check that status shows the new
+release as `base` and that every active tool reports the `installed` commit.
+
+## Recover a source update
+
+Run `gooarchy source status` first. If it reports an in-progress merge, resolve the conflicts in
+the source checkout, stage the resolved files, and run `gooarchy source update --continue`
+or use `gooarchy source update --abort` to abandon that merge. During the first update above,
+use the newly installed package's source command for these operations.
+
+When a build fails after the merge commit was created, fix the build problem first. The source
+checkout can already contain the new release while the installed tools still run the previous
+build. Check that the working tree is clean and that the pending commit at its tip is the merge
+from the failed update. Its second parent must match the received release shown by
+`gooarchy source status`. Save that merge on its own branch, then move the local branch back to
+the merge's first parent, which still contains your edits:
+
+```sh
+source_checkout="${XDG_STATE_HOME:-$HOME/.local/state}/gooarchy/source"
+git -C "$source_checkout" status --short --branch
+git -C "$source_checkout" log -1 --format='%H%n%P%n%s'
+merge_commit=$(git -C "$source_checkout" rev-parse HEAD)
+git -C "$source_checkout" branch "gooarchy-retry-$merge_commit" "$merge_commit" &&
+  git -C "$source_checkout" reset --keep "${merge_commit}^1"
+```
+
+Repeat the source update with the same source command. Check that the installed commit advanced,
+the new release is the base, and your edit is still active. Keep the saved branch if you need
+to recover any conflict resolutions from the original merge.

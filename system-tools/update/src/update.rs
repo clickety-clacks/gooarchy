@@ -172,7 +172,7 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
         // local edits it leaves the active build in place until source update merges it.
         run_tool("gooarchy-source", &["update"]).map_err(|error| {
             Failure::new(format!(
-                "package updates completed, but the new Gooarchy tool source was not applied: {error}. Resolve the source error, then run 'gooarchy source update'."
+                "package updates completed, but the new Gooarchy tool source was not applied: {error}. Run 'gooarchy source status' to see what remains pending. Follow https://github.com/clickety-clacks/gooarchy/blob/main/docs/update.md#recover-a-source-update for conflict or build recovery."
             ))
         })?;
     }
