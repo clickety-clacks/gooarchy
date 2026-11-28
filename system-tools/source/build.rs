@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=PRODUCT_SOURCE_BUILD_COMMIT");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("git")
