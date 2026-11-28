@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "scottland-source"
 version = "0.2.0"
-source = "git+https://github.com/clickety-clacks/scottland.git?rev=bf1033b981f3aac4373839788c1dbe11e0753a88#bf1033b981f3aac4373839788c1dbe11e0753a88"
+source = "git+https://github.com/clickety-clacks/scottland.git?rev=60f04ba44bf1b4f0fcf65d7d88ffa19ea0206eef#60f04ba44bf1b4f0fcf65d7d88ffa19ea0206eef"
 dependencies = [
  "toml",
 ]
