@@ -31,5 +31,9 @@ restore command when available. If the kernel changes, restart to use it. If Way
 changes, log out of Wayfire and back in. Gooarchy also warns when it finds an initramfs error in the
 new pacman log entries.
 
-`gooarchy update` also runs `gooarchy-source update`, which uses Scottland's adopted on-machine
-source mechanism and preserves local edits according to that tool's behavior.
+`gooarchy update` first applies any previously received system-tool source. If the package update
+installs a different Gooarchy version, it then applies the newly received source through
+`gooarchy source update`. With local edits this merges and rebuilds the tools. An ordinary package
+upgrade with no local edits uses the packaged build. If the source merge or rebuild fails after
+package updates, the updater reports that separately. Resolve the source error and use
+`gooarchy source update` to finish applying the new tool source.

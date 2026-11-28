@@ -167,6 +167,15 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
             "No Wayfire or Scottland version change was detected; log out and back in only if you want to restart the current session."
         )?;
     }
+    if after.gooarchy.is_some() && after.gooarchy != before.gooarchy {
+        // The package hook receives the new source during the transaction. With
+        // local edits it leaves the active build in place until source update merges it.
+        run_tool("gooarchy-source", &["update"]).map_err(|error| {
+            Failure::new(format!(
+                "package updates completed, but the new Gooarchy tool source was not applied: {error}. Resolve the source error, then run 'gooarchy source update'."
+            ))
+        })?;
+    }
     writeln!(output, "Gooarchy update completed.")?;
     Ok(())
 }
