@@ -39,8 +39,9 @@ SCOTTLAND_PAIR_MANIFESTS = {
     "v0.4.2-rc1": "scottland-v0.4.2-rc1-input.json",
     "v0.4.3-rc1": "scottland-v0.4.3-rc1-input.json",
     "v0.4.4-rc1": "scottland-v0.4.4-rc1-input.json",
+    "v0.4.13-rc1": "scottland-v0.4.13-rc1-input.json",
 }
-DEFAULT_SCOTTLAND_PAIR_TAG = "v0.4.4-rc1"
+DEFAULT_SCOTTLAND_PAIR_TAG = "v0.4.13-rc1"
 SCOTTLAND_PAIR_PINS = {
     "v0.3.4": {
         "source": {
@@ -446,6 +447,69 @@ SCOTTLAND_PAIR_PINS = {
             },
         },
     },
+    "v0.4.13-rc1": {
+        "source": {
+            "repository": SCOTTLAND_REPOSITORY,
+            "tag": "v0.4.13-rc1",
+            "commit": "9f3ad92afe5d2ad7e0e7f66f1eb7b1f098d30397",
+            "tree": "b9931d84ff149d0acf177f4dec75ec3b5906e406",
+            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.13-rc1",
+            "source_pkgbuild_sha256": "e9a6b1980a84a6a3d6f704158dfb10ee22e5d0ee48e21c9410a08d2360053b44",
+        },
+        "checksums": {
+            "filename": "SHA256SUMS",
+            "sha256": "458040dfe0baaab68f5e5ea91e21c77000e07b63acc29492d57fb8df5fff185a",
+        },
+        "release_assets": [
+            {
+                "filename": "scottland-0.4.13-1-x86_64.pkg.tar.zst",
+                "sha256": "4d825b43ba01fbbd2d5ff24d2dddec7333867e5999eb2bd3744df41a5b257262",
+            },
+            {
+                "filename": "scottland-omarchy-0.4.13-1-any.pkg.tar.zst",
+                "sha256": "cb3e6bd32f06f6739fbc32ad4634a26b8277a5ef34162f7b2e0397839d1ef240",
+            },
+            {
+                "filename": "scottland-sunlight-0.4.13-1-any.pkg.tar.zst",
+                "sha256": "26427f0b2121b79727b18226acbf0a56ac1026630568a47879ecf9ffbd620f0e",
+            },
+        ],
+        "packages": {
+            "scottland": {
+                "name": "scottland",
+                "version": "0.4.13-1",
+                "architecture": "x86_64",
+                "filename": "scottland-0.4.13-1-x86_64.pkg.tar.zst",
+                "sha256": "4d825b43ba01fbbd2d5ff24d2dddec7333867e5999eb2bd3744df41a5b257262",
+                "packager": "Scottland Release <release@example.invalid>",
+                "pkgbuild_sha256": "e9a6b1980a84a6a3d6f704158dfb10ee22e5d0ee48e21c9410a08d2360053b44",
+                "wayfire_build": "0.11.0-1",
+                "required_dependency": "wayfire",
+            },
+            "scottland-sunlight": {
+                "name": "scottland-sunlight",
+                "version": "0.4.13-1",
+                "architecture": "any",
+                "filename": "scottland-sunlight-0.4.13-1-any.pkg.tar.zst",
+                "sha256": "26427f0b2121b79727b18226acbf0a56ac1026630568a47879ecf9ffbd620f0e",
+                "packager": "Scottland Release <release@example.invalid>",
+                "pkgbuild_sha256": "e9a6b1980a84a6a3d6f704158dfb10ee22e5d0ee48e21c9410a08d2360053b44",
+                "wayfire_build": "0.11.0-1",
+                "required_dependency": "scottland=0.4.13-1",
+            },
+            "scottland-omarchy": {
+                "name": "scottland-omarchy",
+                "version": "0.4.13-1",
+                "architecture": "any",
+                "filename": "scottland-omarchy-0.4.13-1-any.pkg.tar.zst",
+                "sha256": "cb3e6bd32f06f6739fbc32ad4634a26b8277a5ef34162f7b2e0397839d1ef240",
+                "packager": "Scottland Release <release@example.invalid>",
+                "pkgbuild_sha256": "e9a6b1980a84a6a3d6f704158dfb10ee22e5d0ee48e21c9410a08d2360053b44",
+                "wayfire_build": "0.11.0-1",
+                "required_dependency": "scottland=0.4.13-1",
+            },
+        },
+    },
 }
 FINGERPRINT_RE = re.compile(r"^(?:[0-9A-F]{40}|[0-9A-F]{64})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -668,7 +732,7 @@ def load_scottland_pair_manifest(path: Path | None = None) -> dict[str, Any]:
         safe_asset_name(package["filename"])
         if not isinstance(package["sha256"], str) or not SHA256_RE.fullmatch(package["sha256"]):
             fail(f"Scottland package hash is invalid for {name}")
-        if package["packager"] != "Unknown Packager":
+        if package["packager"] != expected["packager"]:
             fail(f"Scottland upstream packager identity is invalid for {name}")
         if not isinstance(package["pkgbuild_sha256"], str) or not SHA256_RE.fullmatch(package["pkgbuild_sha256"]):
             fail(f"Scottland build recipe hash is invalid for {name}")
