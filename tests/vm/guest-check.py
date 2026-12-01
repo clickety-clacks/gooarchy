@@ -547,13 +547,13 @@ def save_session_log(name):
 
 # ---- the checks -----------------------------------------------------------------------------
 
-def software_system_tool_checks():
+def software_system_tool_checks(*, packages_only=False):
     """Exercise the installed software tool in the live Scottland user session."""
     webapp_id = None
     server = None
     server_thread = None
     aur_package_owned = False
-    xterm_restore_required = False
+    xterm_restore_required = None
     try:
         gooarchy_rc, gooarchy_package = run_rc("pacman", "-Q", "gooarchy")
         scottland_rc, scottland_package = run_rc("pacman", "-Q", "scottland")
@@ -609,6 +609,7 @@ def software_system_tool_checks():
 
         def displayed_choice_number(listing, package):
             for line in listing.splitlines():
+                line = line.removeprefix("Search AUR packages: ")
                 number, separator, name = line.strip().partition(". ")
                 if separator and number.isdigit() and name == package:
                     return int(number)
@@ -635,10 +636,19 @@ def software_system_tool_checks():
               aur_picker_rc == 0 and "Select AUR packages to install:" in aur_picker
               and aur_picker_index is not None, aur_picker[-500:])
 
-        xterm_before_rc, xterm_before = software_command(
-            "gooarchy", "software", "pkg", "present", "xterm"
-        )
-        xterm_restore_required = xterm_before_rc == 0
+        def stage_xterm(action):
+            if run_rc("pacman", "-Q", "xterm")[0] == 0:
+                return True
+            stage_rc, stage = software_command(
+                "sudo", "-n", "pacman", "-S", "--needed", "--noconfirm", "xterm",
+                timeout=180,
+            )
+            ready = stage_rc == 0 and run_rc("pacman", "-Q", "xterm")[0] == 0
+            check(f"xterm fixture is installed before {action}", ready, stage[-500:])
+            return ready
+
+        xterm_restore_required = run_rc("pacman", "-Q", "xterm")[0] == 0
+        picker_fixture_ready = stage_xterm("picker removal")
         remove_picker_index, remove_picker_choices = package_choice_number(
             ("pacman", "-Qqe"), "xterm"
         )
@@ -646,14 +656,14 @@ def software_system_tool_checks():
             ("pacman", "-Slq"), "xterm"
         )
         check("the test-only Arch package is installed and listed in both pickers",
-              xterm_before_rc == 0 and remove_picker_index is not None
+              picker_fixture_ready and remove_picker_index is not None
               and install_picker_index is not None,
-              f"present={xterm_before}; remove_choice={remove_picker_index}; "
+              f"fixture_ready={picker_fixture_ready}; remove_choice={remove_picker_index}; "
               f"install_choice={install_picker_index}; "
               f"remove_list_rc={0 if remove_picker_choices else 1}; "
               f"install_list_rc={0 if install_picker_choices else 1}")
 
-        if remove_picker_index is not None and install_picker_index is not None:
+        if picker_fixture_ready and remove_picker_index is not None and install_picker_index is not None:
             picker_remove_rc, picker_remove = software_picker_command(
                 "gooarchy", "software", "pkg", "remove",
                 selection=str(remove_picker_index), timeout=180,
@@ -680,18 +690,19 @@ def software_system_tool_checks():
                   and picker_installed_rc == 0,
                   f"{picker_install[-500:]}\npresent: {picker_installed}")
 
-        direct_drop_rc, direct_drop = software_command(
-            "gooarchy", "software", "pkg", "drop", "xterm",
-            input_text="y\n", timeout=180,
-        )
-        direct_missing_rc, direct_missing = software_command(
-            "gooarchy", "software", "pkg", "missing", "xterm"
-        )
-        check("pkg drop removes the official test package and explains undo",
-              direct_drop_rc == 0 and "Remove packages: xterm." in direct_drop
-              and "Reason:" in direct_drop and "Undo:" in direct_drop
-              and direct_missing_rc == 0,
-              f"{direct_drop[-500:]}\nmissing: {direct_missing}")
+        if stage_xterm("direct drop"):
+            direct_drop_rc, direct_drop = software_command(
+                "gooarchy", "software", "pkg", "drop", "xterm",
+                input_text="y\n", timeout=180,
+            )
+            direct_missing_rc, direct_missing = software_command(
+                "gooarchy", "software", "pkg", "missing", "xterm"
+            )
+            check("pkg drop removes the official test package and explains undo",
+                  direct_drop_rc == 0 and "Remove packages: xterm." in direct_drop
+                  and "Reason:" in direct_drop and "Undo:" in direct_drop
+                  and direct_missing_rc == 0,
+                  f"{direct_drop[-500:]}\nmissing: {direct_missing}")
 
         direct_add_rc, direct_add = software_command(
             "gooarchy", "software", "pkg", "add", "xterm",
@@ -764,6 +775,9 @@ def software_system_tool_checks():
                               aur_picker_drop_rc == 0 and aur_picker_missing_rc == 0,
                               f"{aur_picker_drop[-500:]}\nmissing: {aur_picker_missing}")
                         aur_package_owned = aur_picker_missing_rc != 0
+
+        if packages_only:
+            return
 
         with tempfile.TemporaryDirectory(prefix="gooarchy-software-smoke-") as data_home:
             web_env = os.environ.copy()
@@ -894,6 +908,14 @@ def software_system_tool_checks():
                 check("software smoke restores its preinstalled xterm package",
                       restore_rc == 0 and run_rc("pacman", "-Q", "xterm")[0] == 0,
                       restore[-500:])
+        elif xterm_restore_required is False and run_rc("pacman", "-Q", "xterm")[0] == 0:
+            cleanup_rc, cleanup = software_command(
+                "gooarchy", "software", "pkg", "drop", "xterm",
+                input_text="y\n", timeout=180,
+            )
+            check("software smoke removes its temporary xterm package",
+                  cleanup_rc == 0 and run_rc("pacman", "-Q", "xterm")[0] != 0,
+                  cleanup[-500:])
         if server is not None:
             server.shutdown()
             server.server_close()
