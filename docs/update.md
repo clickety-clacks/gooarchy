@@ -72,12 +72,13 @@ sudo pacman -Sy --needed archlinux-keyring
 sudo pacman -Syu gooarchy/gooarchy gooarchy/scottland
 ```
 
-Review Pacman's complete transaction before confirming it. For the signed r373 repository, the
-selection must include Gooarchy `0.0.1.r373.g671e10b-1` and Scottland `0.4.13-2`, with Wayfire
-resolved in the same transaction. Cancel if the current repository offers different Gooarchy or
-Scottland versions, Scottland is not selected from `gooarchy`, or Pacman reports a signature or
-dependency error. Do not use `--nodeps`, `--overwrite`, `--noconfirm`, a signature override, or the
-installer for this migration.
+Review the keyring transaction first. It must change only `archlinux-keyring`; stop if Pacman
+proposes another package or reports a signature error. Then review the complete system-upgrade
+transaction before confirming it. For the signed r373 repository, the selection must include Gooarchy
+`0.0.1.r373.g671e10b-1` and Scottland `0.4.13-2`, with Wayfire resolved in the same transaction.
+Cancel if the current repository offers different Gooarchy or Scottland versions, Scottland is not
+selected from `gooarchy`, or Pacman reports a signature or dependency error. Do not use `--nodeps`,
+`--overwrite`, `--noconfirm`, a signature override, or the installer for this migration.
 
 The r263 package does not install the newer Wayfire guard, so this first transaction can update
 Wayfire alongside Scottland. The incoming Gooarchy package hook adopts its source during the
