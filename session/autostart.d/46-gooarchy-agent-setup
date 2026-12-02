@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+# This is a Gooarchy login hook, and must never appear in the Omarchy adapter.
+hooks=${SCOTTLAND_HOOKS:-/usr/lib/scottland}
+[ ! -x "$hooks/config.d/50-omarchy-shortcuts" ] || exit 0
+
+case ${XDG_CONFIG_HOME:-} in
+  /*) config=$XDG_CONFIG_HOME/gooarchy ;;
+  *) config=${HOME:?}/.config/gooarchy ;;
+esac
+mkdir -p "$config"
+# Hold the same account-wide claim for the window's lifetime, across concurrent
+# compositor sessions. A failed or interrupted window releases the claim.
+exec flock --nonblock --close --conflict-exit-code 0 "$config/.agent-setup-window.lock" \
+  qs -p /usr/share/gooarchy/ask/first-login.qml

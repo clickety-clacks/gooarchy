@@ -214,3 +214,79 @@ fn early_launcher_only_write_does_not_create_legacy_overrides_after_repair() {
     );
     assert!(profile.read("ask.json").contains("1.25"));
 }
+
+#[test]
+fn first_login_preview_and_skip_keep_the_existing_settings_bytes() {
+    let profile = Profile::new();
+    let legacy = r#"{"agent":"claude","model":"current","permissionMode":"yolo"}"#;
+    let shared = r#"{"version":1,"default":{"harness":"codex"},"overrides":{}}"#;
+    profile.write("ask.json", legacy);
+    profile.write("agent.json", shared);
+    let preview = profile.call(&["setup", "show"]);
+    assert_eq!(preview["done"], false);
+    assert_eq!(preview["harness"]["value"], "claude");
+    assert_eq!(preview["model"]["value"], "current");
+    assert_eq!(preview["permission"]["value"], "yolo");
+    assert_eq!(profile.read("agent.json"), shared);
+
+    assert_eq!(profile.call(&["setup", "skip"])["done"], true);
+    assert_eq!(profile.call(&["setup", "show"])["done"], true);
+    profile.call(&["setup", "apply", "none", "native", "ask"]);
+    assert_eq!(profile.read("agent.json"), shared);
+    assert_eq!(profile.read("ask.json"), legacy);
+}
+
+#[test]
+fn first_login_commits_defaults_and_completion_together_after_explicit_consent() {
+    let profile = Profile::new();
+    assert_eq!(
+        profile.call(&["setup", "show"])["harness"]["value"],
+        Value::Null
+    );
+    profile.rejected(&["setup", "apply", "codex", "model-id", "yolo"]);
+    profile.rejected(&[
+        "setup",
+        "apply",
+        "codex",
+        "model-id",
+        "yolo",
+        "--confirm-yolo",
+        "claude",
+    ]);
+    assert!(!profile.0.join("gooarchy/agent.json").exists());
+    let result = profile.call(&[
+        "setup",
+        "apply",
+        "codex",
+        "model-id",
+        "yolo",
+        "--confirm-yolo",
+        "codex",
+    ]);
+    assert_eq!(result["done"], true);
+    let before = profile.read("agent.json");
+    profile.call(&["setup", "apply", "claude", "native", "ask"]);
+    assert_eq!(profile.read("agent.json"), before);
+    let saved = profile.call(&["show", "other-tool"]);
+    assert_eq!(saved["model"]["value"], "model-id");
+    assert_eq!(saved["permission"]["value"], "yolo");
+}
+
+#[test]
+fn first_login_preserves_overrides_and_retries_failed_persistence() {
+    let profile = Profile::new();
+    let shared = r#"{"version":1,"default":{},"overrides":{"ask":{"harness":"claude","permission":{"mode":"ask"}}}}"#;
+    profile.write("agent.json", shared);
+    let stage = profile.0.join("gooarchy/.agent.json.new");
+    fs::create_dir(&stage).unwrap();
+    profile.rejected(&["setup", "apply", "codex", "native", "ask"]);
+    assert_eq!(profile.read("agent.json"), shared);
+    assert_eq!(profile.call(&["setup", "show"])["done"], false);
+    fs::remove_dir(stage).unwrap();
+    profile.call(&["setup", "apply", "codex", "native", "ask"]);
+    assert_eq!(
+        profile.call(&["show", "other-tool"])["harness"]["value"],
+        "codex"
+    );
+    assert_eq!(profile.call(&["show", "ask"])["harness"]["value"], "claude");
+}
