@@ -110,6 +110,24 @@ ShellRoot {
     settings.request(args)
   }
 
+  component SetupButton: Button {
+    palette.button: AskPalette.menu.background
+    palette.buttonText: AskPalette.menu.text
+    palette.mid: AskPalette.menu.border
+    palette.highlight: AskPalette.accent
+    palette.highlightedText: AskPalette.menu.background
+  }
+
+  component SetupChoice: ComboBox {
+    palette.base: AskPalette.menu.background
+    palette.text: AskPalette.menu.text
+    palette.button: AskPalette.menu.background
+    palette.buttonText: AskPalette.menu.text
+    palette.mid: AskPalette.menu.border
+    palette.highlight: AskPalette.accent
+    palette.highlightedText: AskPalette.menu.background
+  }
+
   FloatingWindow {
     visible: root.initialized
     title: "Set up Gooarchy AI"
@@ -124,12 +142,16 @@ ShellRoot {
       title: "Allow full access?"
       anchors.centerIn: parent
       modal: true
+      width: 380
+      palette.window: AskPalette.menu.background
+      palette.windowText: AskPalette.menu.text
+      palette.button: AskPalette.menu.background
+      palette.buttonText: AskPalette.menu.text
       standardButtons: Dialog.Ok | Dialog.Cancel
       contentItem: Label {
         text: "Gooarchy tools following this " + harnessChoice.currentText
           + " default can run tools without asking for approval."
         wrapMode: Text.Wrap
-        width: 330
       }
       onAccepted: root.apply(true)
     }
@@ -160,7 +182,7 @@ ShellRoot {
         color: AskPalette.menu.text
         text: root.errorText || root.warningText
       }
-      ComboBox {
+      SetupChoice {
         id: harnessChoice
         visible: !root.choosingDetails
         enabled: root.canApply
@@ -175,7 +197,7 @@ ShellRoot {
         color: AskPalette.menu.text
         visible: root.choosingDetails && root.harness !== "none"
       }
-      ComboBox {
+      SetupChoice {
         id: modelChoice
         visible: root.choosingDetails && root.harness !== "none"
         Layout.fillWidth: true
@@ -189,7 +211,7 @@ ShellRoot {
         color: AskPalette.menu.text
         visible: root.choosingDetails && root.harness !== "none"
       }
-      ComboBox {
+      SetupChoice {
         id: permissionChoice
         visible: root.choosingDetails && root.harness !== "none"
         Layout.fillWidth: true
@@ -199,13 +221,13 @@ ShellRoot {
       Item { Layout.fillHeight: true }
       RowLayout {
         Layout.fillWidth: true
-        Button {
+        SetupButton {
           text: "Skip"
           enabled: !settings.awaitingResult
           onClicked: settings.request(["setup", "skip"])
         }
         Item { Layout.fillWidth: true }
-        Button {
+        SetupButton {
           text: "Back"
           visible: root.choosingDetails
           enabled: !settings.awaitingResult
@@ -214,7 +236,7 @@ ShellRoot {
             root.choosingDetails = false
           }
         }
-        Button {
+        SetupButton {
           text: root.choosingDetails ? "Save defaults" : "Next"
           enabled: root.canApply && !settings.awaitingResult
           onClicked: {
