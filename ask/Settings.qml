@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Io
 
 FloatingWindow {
   id: root
@@ -15,18 +16,15 @@ FloatingWindow {
   property string agent: ""
   property string model: ""
   property string reasoningEffort: ""
-  readonly property var modelChoices: [{ label: "System harness settings", value: "" }].concat(agent === "claude" ? [
-    { label: "Opus 4.8", value: "claude-opus-4-8" },
-    { label: "Opus 5", value: "claude-opus-5" },
-    { label: "Fable 5", value: "claude-fable-5" },
-    { label: "Fable 5.1", value: "claude-fable-5-1" }
-  ] : [
-    { label: "Luna", value: "gpt-5.6-luna" },
-    { label: "Terra", value: "gpt-5.6-terra" },
-    { label: "Sol (GPT-5.6)", value: "gpt-5.6-sol" },
-    { label: "Astra", value: "gpt-6-astra" }
-  ])
+  property var advertisedModels: []
+  property string catalogAgent: ""
+  property string catalogStatus: ""
+  readonly property string defaultModelLabel: "System harness settings"
+  readonly property var modelChoices: [{ label: defaultModelLabel, value: "" }].concat(advertisedModels)
   signal agentApplied(string agent, string model, string reasoningEffort)
+  onAgentChanged: if (visible) refreshModels()
+  onModelChoicesChanged: Qt.callLater(root.syncModelIndex)
+  onModelChanged: Qt.callLater(root.syncModelIndex)
 
   // Scroll motion
   property real impulse: 335
@@ -36,8 +34,8 @@ FloatingWindow {
   signal motionChanged(real impulse, real deceleration)
   signal resetRequested()
   function open() {
-    syncModelIndex()
     visible = true
+    refreshModels()
     curve.requestPaint()
     Qt.callLater(function() {
       if (!root.visible) return
@@ -58,13 +56,43 @@ FloatingWindow {
         return
       }
     }
-    modelSelect.currentIndex = 0
+    modelSelect.currentIndex = -1
   }
 
   function chooseAgent(nextAgent) {
     if (agent === nextAgent) return
     agentApplied(nextAgent, "", "")
-    Qt.callLater(root.syncModelIndex)
+  }
+
+  function refreshModels() {
+    if (!visible) return
+    advertisedModels = []
+    catalogStatus = agent ? "loading" : ""
+    syncModelIndex()
+    if (!agent || modelCatalog.running) return
+    catalogAgent = agent
+    modelCatalog.running = true
+  }
+
+  Process {
+    id: modelCatalog
+    command: ["node", Paths.bridge("bridge.js"), "--model-catalog", root.catalogAgent]
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!root.visible || root.catalogAgent !== root.agent) return
+        try {
+          var event = JSON.parse(line)
+          if (event.type !== "model_catalog" || !Array.isArray(event.models)) return
+          root.advertisedModels = event.models
+          root.catalogStatus = event.models.length ? "ready" : "empty"
+        } catch (error) {}
+      }
+    }
+    onExited: {
+      if (!root.visible || !root.agent) return
+      if (root.catalogAgent !== root.agent) Qt.callLater(root.refreshModels)
+      else if (root.catalogStatus === "loading") root.catalogStatus = "failed"
+    }
   }
 
   function setFromEndpoint(seconds, pixels) {
@@ -147,7 +175,8 @@ FloatingWindow {
       ComboBox {
         id: modelSelect
         enabled: root.agent !== ""
-        displayText: root.agent === "" ? "System harness settings" : currentText
+        displayText: !root.agent ? root.defaultModelLabel
+          : currentIndex >= 0 ? currentText : "Saved: " + root.model
         width: parent.width
         height: Style.space(42)
         model: root.modelChoices
@@ -156,6 +185,14 @@ FloatingWindow {
         font.family: Style.font.family
         font.pixelSize: Style.font.body
         onActivated: root.agentApplied(root.agent, currentValue, root.reasoningEffort)
+      }
+      Caption {
+        visible: text !== ""
+        text: root.catalogStatus === "loading" ? "Checking which models the harness offers…"
+          : root.catalogStatus === "failed" ? "Could not load models. Check that the harness and its adapter are installed and that you are signed in, then reopen Settings."
+          : root.catalogStatus === "empty" ? "The harness did not advertise model choices."
+          : root.catalogStatus === "ready" && modelSelect.currentIndex === -1 ? "The saved model is no longer offered. Choose an available model or use the harness default."
+          : ""
       }
       Label { text: "Thinking" }
       Row {
