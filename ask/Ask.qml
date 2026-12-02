@@ -27,17 +27,23 @@ Item {
   property var fileOpenCommand: []
   property var fileEditCommand: []
   property int repoSearchDepth: 6
-  property string selectedAgent: ""
-  property string selectedModel: ""
   property string selectedReasoningEffort: ""
   readonly property real keyboardPageImpulse: keyboardLineImpulse * (740 / 360)
   property bool settingsLoaded: false
   // Keep the complete decoded object so adding a setting never erases fields
   // owned by a newer Ask build or the image-paste extension.
   property var persistedSettings: ({})
-  // Retained so writing the font scale cannot drop the mode the bridge owns.
-  property string persistedPermissionMode: "permission"
   property bool copyToastVisible: false
+  property bool migrationReady: false
+  property bool pendingPreferenceWrite: false
+
+  AgentPreferences {
+    id: migration
+    onResolved: {
+      root.migrationReady = true
+      if (root.pendingPreferenceWrite) settingsSaveTimer.restart()
+    }
+  }
   function showCopyToast() {
     copyToastFade.stop()
     copyToastCard.opacity = 1
@@ -65,10 +71,10 @@ Item {
 
   function loadSettings(raw) {
     var data = {}
-    try { data = JSON.parse(raw || "{}") } catch (error) { data = {} }
-    if (!data || typeof data !== "object" || Array.isArray(data)) data = {}
+    settingsLoaded = false
+    try { data = JSON.parse(raw) } catch (error) { return }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return
     persistedSettings = data
-    persistedPermissionMode = data.permissionMode === "yolo" ? "yolo" : "permission"
     var scale = Number(data.fontScale)
     fontScale = (isFinite(scale) && scale > 0)
       ? Math.max(minFontScale, Math.min(maxFontScale, scale))
@@ -91,9 +97,7 @@ Item {
     repoSearchDepth = isFinite(repoDepth)
       ? (repoDepth <= 0 ? 0 : Math.max(1, Math.min(128, Math.round(repoDepth))))
       : 6
-    selectedAgent = String(data.agent || "")
-    selectedModel = selectedAgent ? String(data.model || "") : ""
-    selectedReasoningEffort = selectedAgent ? String(data.reasoningEffort || "") : ""
+    selectedReasoningEffort = String(data.reasoningEffort || "")
     settingsLoaded = true
   }
 
@@ -111,13 +115,18 @@ Item {
 
   function flushSettings() {
     if (!settingsLoaded) return
+    if (!migrationReady) {
+      pendingPreferenceWrite = true
+      migration.request(["show", "ask"])
+      return
+    }
+    pendingPreferenceWrite = false
     var output = {}
     var existing = persistedSettings && typeof persistedSettings === "object"
       && !Array.isArray(persistedSettings)
       ? persistedSettings : ({})
     var keys = Object.keys(existing)
     for (var i = 0; i < keys.length; i++) output[keys[i]] = existing[keys[i]]
-    output.permissionMode = persistedPermissionMode
     output.fontScale = fontScale
     output.searchDebounceMs = searchDebounceMs
     output.keyboardLineImpulse = keyboardLineImpulse
@@ -125,8 +134,6 @@ Item {
     output.fileOpenCommand = fileOpenCommand
     output.fileEditCommand = fileEditCommand
     output.repoSearchDepth = repoSearchDepth
-    output.agent = selectedAgent
-    output.model = selectedModel
     output.reasoningEffort = selectedReasoningEffort
     persistedSettings = output
     settingsFile.setText(JSON.stringify(output, null, 2) + "\n")
@@ -142,7 +149,10 @@ Item {
     onLoaded: root.loadSettings(text())
     // First run: the file does not exist yet. Without this the scale would
     // never be marked loaded and would never be written.
-    onLoadFailed: root.loadSettings("")
+    onLoadFailed: function(error) {
+      if (error === FileViewError.FileNotFound) root.loadSettings("{}")
+      else root.settingsLoaded = false
+    }
     onFileChanged: reload()
   }
 
@@ -155,15 +165,11 @@ Item {
 
   Settings {
     id: settings
-    agent: root.selectedAgent
-    model: root.selectedModel
     reasoningEffort: root.selectedReasoningEffort
     impulse: root.keyboardLineImpulse
     deceleration: root.keyboardDeceleration
-    onAgentApplied: function(nextAgent, nextModel, nextReasoningEffort) {
-      root.selectedAgent = nextAgent
-      root.selectedModel = nextModel
-      root.selectedReasoningEffort = nextReasoningEffort
+    onReasoningApplied: function(effort) {
+      root.selectedReasoningEffort = effort
       settingsSaveTimer.restart()
     }
     onMotionChanged: function(nextImpulse, nextDeceleration) {
@@ -253,10 +259,7 @@ Item {
     conversation.keyboardDeceleration = Qt.binding(function() { return root.keyboardDeceleration })
     conversation.fileOpenCommand = Qt.binding(function() { return root.fileOpenCommand })
     conversation.fileEditCommand = Qt.binding(function() { return root.fileEditCommand })
-    conversation.agentName = root.selectedAgent
-    conversation.modelName = root.selectedModel
     conversation.reasoningEffort = root.selectedReasoningEffort
-    conversation.permissionMode = root.persistedPermissionMode
     conversation.settingsOpen = Qt.binding(function() { return settings.visible })
     conversation.fontScaleStepRequested.connect(function(step) { root.adjustFontScale(step) })
     conversation.fontScaleResetRequested.connect(function() { root.setFontScale(1) })
@@ -265,15 +268,9 @@ Item {
       else settings.open()
     })
     conversation.sessionRestartRequested.connect(function() {
-      conversation.agentName = root.selectedAgent
-      conversation.modelName = root.selectedModel
       conversation.reasoningEffort = root.selectedReasoningEffort
     })
     conversation.copyConfirmed.connect(function() { root.showCopyToast() })
-    conversation.permissionModeConfirmed.connect(function(mode) {
-      root.persistedPermissionMode = mode === "yolo" ? "yolo" : "permission"
-      settingsSaveTimer.restart()
-    })
     conversation.closed.connect(function() { root.removeConversation(conversation) })
     conversation.pinnedChanged.connect(function() {
       if (conversation.pinned && root.activeOverlay === conversation)
@@ -286,6 +283,7 @@ Item {
   function open(payloadJson) {
     if (activeOverlay && activeOverlay.opened && !activeOverlay.pinned) return
     if (!settingsLoaded) settingsFile.text()
+    if (!migrationReady) migration.request(["show", "ask"])
     createConversation(payloadJson)
   }
 

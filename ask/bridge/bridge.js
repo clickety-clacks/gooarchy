@@ -28,6 +28,7 @@ const cwd = process.env.ASK_CWD || process.env.HOME || process.cwd();
 let permissionMode = process.env.ASK_PERMISSION_MODE === "yolo" ? "yolo" : "permission";
 
 async function setPermissionMode(mode) {
+  if (!sessionReady) throw new Error("ACP session is not ready");
   const nextMode = mode === "yolo" ? "yolo" : "permission";
   await applyAgentMode(nextMode);
   permissionMode = nextMode;
@@ -35,7 +36,9 @@ async function setPermissionMode(mode) {
 
 async function applyAgentMode(mode) {
   const modeId = agentModeFor(mode, sessionModes);
-  if (!connection || !sessionId || !modeId) return;
+  if (!modeId)
+    throw new Error("This adapter cannot enforce the selected permission mode. Choose a supported mode or harness in Settings (Ctrl+,).");
+  if (sessionModes?.currentModeId === modeId) return;
   await connection.setSessionMode({ sessionId, modeId });
   sessionModes = { ...sessionModes, currentModeId: modeId };
 }
@@ -129,6 +132,7 @@ child.stderr.on("data", (chunk) => {
 const pendingPermissions = new Map();
 let permissionSequence = 0;
 let sessionId = null;
+let sessionReady = false;
 let connection = null;
 let sessionModes = null;
 let turnRunning = false;
@@ -166,6 +170,7 @@ const client = {
   },
 
   requestPermission(params) {
+    if (!sessionReady) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     const requestId = `permission-${++permissionSequence}`;
     const title = params.toolCall?.title || params.toolCall?.name || "Use a tool";
     const options = (params.options || []).map((option) => ({
@@ -211,10 +216,9 @@ async function start() {
   });
   sessionId = session.sessionId;
   sessionModes = session.modes || null;
-  await applyAgentMode(permissionMode).catch((error) => {
-    emit({ type: "status", text: `Agent permission mode not applied: ${error.message}` });
-  });
+  await applyAgentMode(permissionMode);
   await applyRequestedModel(session.configOptions || []);
+  sessionReady = true;
   emit({
     type: "ready",
     agent: agentName,
@@ -240,7 +244,7 @@ function promptContent(text, images) {
 }
 
 async function prompt(text, images) {
-  if (!connection || !sessionId) throw new Error("ACP session is not ready");
+  if (!sessionReady) throw new Error("ACP session is not ready");
   if (turnRunning) throw new Error("The agent is already handling a prompt");
   if (images?.length && !imagePromptSupported)
     throw new Error("The current agent does not support image input");
@@ -260,7 +264,7 @@ async function prompt(text, images) {
 }
 
 async function steer(text) {
-  if (!connection || !sessionId) throw new Error("ACP session is not ready");
+  if (!sessionReady) throw new Error("ACP session is not ready");
   if (!turnRunning) throw new Error("There is no active turn to steer");
   if (!steeringSupported) throw new Error("This ACP agent does not support steering");
   const response = await connection.request("_session/steering", {

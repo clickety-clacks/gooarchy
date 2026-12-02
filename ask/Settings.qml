@@ -5,15 +5,19 @@ import Quickshell
 FloatingWindow {
   id: root
   visible: false
-  title: "Gooarchy Ask Settings"
+  title: shared ? "Gooarchy defaults" : "Ask settings"
   color: AskPalette.menu.background
   implicitWidth: 600
   implicitHeight: 860
   minimumSize: Qt.size(480, 520)
 
-  // Agent
-  property string agent: ""
-  property string model: ""
+  property bool shared: false
+  readonly property string scope: shared ? "default" : "ask"
+  property var preferences: null
+  property string settingsError: ""
+  readonly property string agent: preferences?.harness.value || ""
+  readonly property string model: preferences?.model.value || ""
+
   property string reasoningEffort: ""
   readonly property var modelChoices: [{ label: "System harness settings", value: "" }].concat(agent === "claude" ? [
     { label: "Opus 4.8", value: "claude-opus-4-8" },
@@ -26,7 +30,57 @@ FloatingWindow {
     { label: "Sol (GPT-5.6)", value: "gpt-5.6-sol" },
     { label: "Astra", value: "gpt-6-astra" }
   ])
-  signal agentApplied(string agent, string model, string reasoningEffort)
+  signal reasoningApplied(string reasoningEffort)
+
+  AgentPreferences {
+    id: commands
+    onResolved: function(result) {
+      root.preferences = result
+      root.settingsError = ""
+      root.syncModelIndex()
+    }
+    onFailed: function(message) { root.settingsError = message }
+  }
+
+  function setField(field, value) {
+    if (!preferences || commands.running) return
+    if (value === "inherit") commands.request(["clear", scope, field])
+    else commands.request(["set", scope, field, value])
+  }
+
+  function showScope(useShared) {
+    if (commands.running) return
+    shared = useShared
+    preferences = null
+    settingsError = ""
+    commands.request(["show", scope])
+  }
+
+  function origin(field) {
+    var value = preferences?.[field]
+    if (!value) return ""
+    var source = value.source === "tool" ? "Ask override"
+      : value.source === "shared" ? "Gooarchy default" : "Built-in default"
+    return value.inactive ? source + " · Saved choice needs this harness to match" : source
+  }
+
+  Dialog {
+    id: confirmYolo
+    property string selectedHarness: ""
+    property string selectedScope: ""
+    anchors.centerIn: parent
+    modal: true
+    title: "Allow tools without approval?"
+    standardButtons: Dialog.Ok | Dialog.Cancel
+    contentItem: Label {
+      wrapMode: Text.Wrap
+      text: confirmYolo.selectedScope === "default"
+        ? "Gooarchy tools using " + confirmYolo.selectedHarness + " and following the shared permission setting can run tools without asking."
+        : "Ask conversations using " + confirmYolo.selectedHarness + " can run tools without asking."
+    }
+    onAccepted: commands.request(["set", selectedScope, "permission", "yolo",
+      "--confirm-yolo", selectedHarness])
+  }
 
   // Scroll motion
   property real impulse: 335
@@ -36,7 +90,7 @@ FloatingWindow {
   signal motionChanged(real impulse, real deceleration)
   signal resetRequested()
   function open() {
-    syncModelIndex()
+    showScope(false)
     visible = true
     curve.requestPaint()
     Qt.callLater(function() {
@@ -58,13 +112,7 @@ FloatingWindow {
         return
       }
     }
-    modelSelect.currentIndex = 0
-  }
-
-  function chooseAgent(nextAgent) {
-    if (agent === nextAgent) return
-    agentApplied(nextAgent, "", "")
-    Qt.callLater(root.syncModelIndex)
+    modelSelect.currentIndex = -1
   }
 
   function setFromEndpoint(seconds, pixels) {
@@ -128,39 +176,97 @@ FloatingWindow {
       width: parent.width - Style.space(56)
       spacing: Style.space(14)
 
-      // --- Agent ---------------------------------------------------------
-      Heading { text: "Agent" }
-      Caption { text: "Choose an installed, signed-in harness. App search works without one." }
-      Row {
+      Heading { text: root.title }
+      Caption {
+        text: root.shared
+          ? "These choices apply to Gooarchy tools for your account."
+          : "Choose an installed, signed-in harness. App search works without one."
+      }
+      Button {
+        text: root.shared ? "Ask settings" : "Gooarchy defaults"
+        enabled: !commands.running
+        onClicked: root.showScope(!root.shared)
+      }
+      Caption { visible: text !== ""; text: root.settingsError }
+      Column {
+        width: parent.width
         spacing: Style.space(8)
-        Repeater {
-          model: ["", "codex", "claude"]
-          delegate: Choice {
-            required property string modelData
-            label: modelData || "No harness"
-            selected: root.agent === modelData
-            onChosen: root.chooseAgent(modelData)
+        enabled: root.preferences !== null && !commands.running
+
+        Label { text: "Harness" }
+        Caption { text: (root.agent || "No harness") + " · " + root.origin("harness") }
+        Row {
+          spacing: Style.space(8)
+          Repeater {
+            model: ["none", "codex", "claude"]
+            delegate: Choice {
+              required property string modelData
+              label: modelData === "none" ? "No harness" : modelData
+              selected: (root.agent || "none") === modelData
+              onChosen: root.setField("harness", modelData)
+            }
           }
         }
+        Button {
+          visible: !root.shared
+          text: "Use Gooarchy default"
+          onClicked: root.setField("harness", "inherit")
+        }
+
+        Label { text: "Model" }
+        Caption { text: (root.model || "Harness default") + " · " + root.origin("model") }
+        ComboBox {
+          id: modelSelect
+          enabled: root.agent !== ""
+          displayText: currentIndex < 0 ? (root.model || "Harness default") : currentText
+          width: parent.width
+          height: Style.space(42)
+          model: root.modelChoices
+          textRole: "label"
+          valueRole: "value"
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+          onActivated: root.setField("model", currentValue || "native")
+        }
+        Button {
+          visible: !root.shared
+          text: "Use Gooarchy default"
+          onClicked: root.setField("model", "inherit")
+        }
+
+        Label { text: "Permission" }
+        Caption { text: (root.preferences?.permission.value === "yolo" ? "YOLO" : "Ask") + " · " + root.origin("permission") }
+        Row {
+          spacing: Style.space(8)
+          Choice {
+            label: "Ask"
+            selected: root.preferences?.permission.value === "ask"
+            onChosen: root.setField("permission", "ask")
+          }
+          Choice {
+            label: "YOLO"
+            enabled: root.agent !== ""
+            selected: root.preferences?.permission.value === "yolo"
+            onChosen: {
+              confirmYolo.selectedScope = root.scope
+              confirmYolo.selectedHarness = root.agent
+              confirmYolo.open()
+            }
+          }
+        }
+        Button {
+          visible: !root.shared
+          text: "Use Gooarchy default"
+          onClicked: root.setField("permission", "inherit")
+        }
       }
-      Label { text: "Model" }
-      ComboBox {
-        id: modelSelect
-        enabled: root.agent !== ""
-        displayText: root.agent === "" ? "System harness settings" : currentText
+
+      Label { visible: !root.shared; text: "Thinking" }
+      Flow {
         width: parent.width
-        height: Style.space(42)
-        model: root.modelChoices
-        textRole: "label"
-        valueRole: "value"
-        font.family: Style.font.family
-        font.pixelSize: Style.font.body
-        onActivated: root.agentApplied(root.agent, currentValue, root.reasoningEffort)
-      }
-      Label { text: "Thinking" }
-      Row {
+        visible: !root.shared
         spacing: Style.space(7)
-        enabled: root.agent !== ""
+        enabled: root.agent !== "" && !commands.running
         opacity: enabled ? 1 : 0.5
         Repeater {
           model: ["", "low", "medium", "high", "xhigh", "max"]
@@ -168,20 +274,20 @@ FloatingWindow {
             required property string modelData
             label: modelData || "System default"
             selected: root.reasoningEffort === modelData
-            onChosen: root.agentApplied(root.agent, root.model, modelData)
+            onChosen: root.reasoningApplied(modelData)
           }
         }
       }
 
-      Item { width: 1; height: Style.space(10) }
-
       // --- Scroll motion -------------------------------------------------
-      Heading { text: "Scroll motion" }
+      Heading { visible: !root.shared; text: "Scroll motion" }
       Caption {
+        visible: !root.shared
         text: "Drag the endpoint. Right means a longer coast; up means farther travel. The curve is the viewport’s position after one navigation-key impulse."
       }
       Rectangle {
         id: graph
+        visible: !root.shared
         width: parent.width
         height: Style.space(300)
         color: Qt.rgba(AskPalette.menu.text.r, AskPalette.menu.text.g, AskPalette.menu.text.b, 0.035)
@@ -282,11 +388,12 @@ FloatingWindow {
       Row {
         width: parent.width
         spacing: Style.space(22)
+        visible: !root.shared
         Label { text: "impulse  " + Math.round(root.impulse) + " px/s" }
         Label { text: "friction  " + Math.round(root.deceleration) + " px/s²" }
         Label { text: root.distance.toFixed(0) + " px · " + root.duration.toFixed(2) + " s"; color: AskPalette.accent }
       }
-      Choice { label: "Reset"; selected: false; onChosen: root.resetRequested() }
+      Choice { visible: !root.shared; label: "Reset"; selected: false; onChosen: root.resetRequested() }
     }
   }
 

@@ -10,6 +10,7 @@ import tempfile
 TOOLS = (
     "gooarchy",
     "gooarchy-boot",
+    "gooarchy-agent",
     "gooarchy-hw",
     "gooarchy-lock",
     "gooarchy-look",

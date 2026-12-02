@@ -8,7 +8,6 @@ Item {
   id: root
   signal closed()
   signal copyConfirmed()
-  signal permissionModeConfirmed(string mode)
   property bool opened: false
   property bool layoutReady: false
   property bool waiting: false
@@ -25,7 +24,6 @@ Item {
   property var transcriptImages: ({})
   property var failedImageDrafts: []
   property int imageDraftSequence: 0
-  property var queuedImages: []
   property int imageAttachmentSequence: 0
   property int clipboardSequence: 0
   property int pendingClipboardId: -1
@@ -45,12 +43,16 @@ Item {
   property string statusText: ""
   property int activeReply: -1
   property string activeReplyMessageId: ""
-  property string queuedPrompt: ""
   property string pendingPermissionId: ""
   property string pendingPermissionTitle: ""
   property var permissionQueue: []
   property string permissionMode: "permission"
   property bool permissionModePending: false
+  property bool startingAgent: false
+  property var startupDraft: null
+  property int attachmentRevision: 0
+  onImageAttachmentsChanged: attachmentRevision++
+  property string settingsError: ""
 
   // Font scale is owned by the manager so every conversation and both window
   // modes share one value, and so a single writer persists it.
@@ -265,6 +267,7 @@ Item {
     opened = true
     noteKeyboardActivity()
     entranceTimer.restart()
+    agentPreferences.request(["show", "ask"])
   }
 
   readonly property var bridgeCommand: {
@@ -300,6 +303,9 @@ Item {
     outsideDismissArmed = false
     closeFilePreview()
     agent.running = false
+    agentPreferences.running = false
+    startupDraft = null
+    startingAgent = false
     clipboard.running = false
     keyboardVelocityY = 0
     keyboardCoast.stop()
@@ -321,9 +327,7 @@ Item {
     activeImageDraft = null
     failedImageDrafts = []
     transcriptImages = ({})
-    queuedImages = []
     sessionLost = false
-    queuedPrompt = ""
     clearPermissions()
     statusText = ""
     activeReply = -1
@@ -419,8 +423,6 @@ Item {
   }
 
   function finishImagePrompt(success) {
-    queuedPrompt = ""
-    queuedImages = []
     var original = activeImageDraft
     activeImageDraft = null
     if (!original || success) return
@@ -434,7 +436,7 @@ Item {
   }
 
   function retryOriginal(id) {
-    if (waiting || sessionLost || !bridgeReady || !agent.running) return
+    if (waiting || sessionLost || permissionModePending || !bridgeReady || !agent.running) return
     for (var i = 0; i < failedImageDrafts.length; i++) {
       var original = failedImageDrafts[i]
       if (original.id !== id) continue
@@ -1324,16 +1326,73 @@ Item {
     Shortcut { sequence: "Ctrl+0"; enabled: conversation.menuOpen || conversation.fileBrowserOpen; onActivated: conversation.selectVisibleSlot(9) }
   }
 
-  function submit() {
-    var text = prompt.text.trim()
-    if (sessionLost) return
-    if (text === "" && imageAttachments.length === 0) return
-    if (!agent.running) {
-      sessionRestartRequested()
-      if (agentName === "") {
-        statusText = "Choose a harness in Settings (Ctrl+,), then submit again."
+  AgentPreferences {
+    id: agentPreferences
+    onResolved: function(result) {
+      if (!root.opened || agent.running) return
+      root.settingsError = ""
+      root.agentName = result.harness.value || ""
+      root.modelName = result.model.value || ""
+      root.permissionMode = result.permission.value === "yolo" ? "yolo" : "permission"
+      if (!root.startingAgent) return
+      if (!root.agentName) {
+        root.startingAgent = false
+        root.startupDraft = null
+        root.statusText = "Choose a harness in Settings (Ctrl+,), then submit again."
         return
       }
+      root.sessionLost = false
+      root.statusText = "Starting agent…"
+      root.sessionRestartRequested()
+      agent.running = true
+    }
+    onFailed: function(message) {
+      if (!root.opened) return
+      root.settingsError = message
+      root.agentName = ""
+      root.permissionMode = "permission"
+      if (!root.startingAgent) return
+      root.startingAgent = false
+      root.startupDraft = null
+      root.statusText = message
+    }
+  }
+
+  AgentPreferences {
+    id: permissionPreference
+    onResolved: function(result) {
+      if (!root.opened) return
+      if (!agent.running) {
+        root.agentName = result.harness.value || ""
+        root.permissionMode = result.permission.value === "yolo" ? "yolo" : "permission"
+      }
+    }
+    onFailed: function(message) {
+      if (root.opened) root.statusText = message
+    }
+  }
+
+  function savePermissionPreference(mode) {
+    var args = ["set", "ask", "permission", mode === "yolo" ? "yolo" : "ask"]
+    if (mode === "yolo") args.push("--confirm-yolo", agentName)
+    permissionPreference.request(args)
+  }
+
+  function beginAgent(sendDraft) {
+    if (startingAgent || permissionPreference.running) return
+    startingAgent = true
+    startupDraft = sendDraft ? { text: prompt.text, attachmentRevision: attachmentRevision } : null
+    statusText = "Reading agent settings…"
+    agentPreferences.request(["show", "ask"])
+  }
+
+  function submit() {
+    var text = prompt.text.trim()
+    if (sessionLost || startingAgent || permissionModePending) return
+    if (text === "" && imageAttachments.length === 0) return
+    if (!agent.running) {
+      beginAgent(true)
+      return
     }
     if (waiting) {
       if (text === "") return
@@ -1363,8 +1422,6 @@ Item {
     var followTail = isAtEnd()
     waiting = true
     statusText = "Thinking…"
-    queuedPrompt = text
-    queuedImages = images
     if (clearComposer) prompt.text = ""
     messages.append({ role: "You", body: text || "Image attached" })
     var promptIndex = messages.count - 1
@@ -1377,30 +1434,22 @@ Item {
     activeReplyMessageId = ""
     messages.append({ role: root.agentName === "claude" ? "Claude" : "Codex", body: "" })
     if (followTail) Qt.callLater(function() { root.anchorPrompt(promptIndex) })
-    if (bridgeReady) sendQueuedPrompt()
-    else {
-      statusText = "Starting agent…"
-      agent.running = true
-    }
-  }
-
-  function sendQueuedPrompt() {
-    if ((queuedPrompt === "" && queuedImages.length === 0) || !agent.running || !bridgeReady) return
-    agent.write(JSON.stringify({
-      type: "prompt",
-      text: queuedPrompt,
-      images: queuedImages
-    }) + "\n")
-    queuedPrompt = ""
-    queuedImages = []
+    agent.write(JSON.stringify({ type: "prompt", text: text, images: images }) + "\n")
   }
 
   function setPermissionMode(mode) {
-    if (permissionModePending) return
+    if (permissionModePending || permissionPreference.running || startingAgent) return
     var next = mode === "yolo" ? "yolo" : "permission"
     if (!agent.running) {
-      permissionMode = next
-      permissionModeConfirmed(next)
+      if (settingsError) {
+        statusText = settingsError
+        return
+      }
+      if (next === "yolo" && !agentName) {
+        statusText = "Choose a harness before enabling YOLO."
+        return
+      }
+      savePermissionPreference(next)
     } else if (bridgeReady) {
       permissionModePending = true
       agent.write(JSON.stringify({ type: "permission_mode", mode: next }) + "\n")
@@ -1461,8 +1510,14 @@ Item {
         steeringSupported = event.steeringSupported === true
         imagePromptSupported = event.imagePromptSupported === true
         permissionMode = event.permissionMode === "yolo" ? "yolo" : "permission"
-        statusText = queuedPrompt === "" ? "" : "Thinking…"
-        sendQueuedPrompt()
+        statusText = ""
+        var draft = startupDraft
+        startupDraft = null
+        startingAgent = false
+        // Startup failure must not clear the draft. If the composer changed
+        // during startup, let the user submit its new contents explicitly.
+        if (draft && draft.text === prompt.text && draft.attachmentRevision === attachmentRevision)
+          submit()
       } else if (event.type === "text") {
         appendReply(String(event.text || ""), String(event.messageId || ""))
         statusText = "Replying…"
@@ -1503,7 +1558,7 @@ Item {
         permissionMode = event.mode === "yolo" ? "yolo" : "permission"
         permissionModePending = false
         if (permissionMode === "yolo") clearPermissions()
-        permissionModeConfirmed(permissionMode)
+        savePermissionPreference(permissionMode)
       } else if (event.type === "permission_mode_error") {
         permissionMode = event.mode === "yolo" ? "yolo" : "permission"
         permissionModePending = false
@@ -1521,6 +1576,8 @@ Item {
         finishImagePrompt(false)
         clearPermissions()
         bridgeReady = false
+        startupDraft = null
+        startingAgent = false
         sessionLost = true
         waiting = false
         steeringPending = false
@@ -1533,18 +1590,7 @@ Item {
 
   function restartSession() {
     if (!sessionLost || agent.running) return
-    sessionRestartRequested()
-    sessionLost = false
-    if (agentName === "") {
-      statusText = "Choose a harness in Settings (Ctrl+,), then submit again."
-      return
-    }
-    queuedPrompt = ""
-    queuedImages = []
-    steeringSupported = false
-    steeringPending = false
-    statusText = "Starting agent…"
-    agent.running = true
+    beginAgent(false)
   }
 
   function answerPermission(allow) {
@@ -1597,6 +1643,8 @@ Item {
       // replace it with the generic process-exit fallback a moment later.
       if (root.sessionLost) return
       root.finishImagePrompt(false)
+      root.startupDraft = null
+      root.startingAgent = false
       root.waiting = false
       root.activeReply = -1
       root.sessionLost = true
