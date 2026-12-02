@@ -28,22 +28,17 @@ Item {
   property var fileEditCommand: []
   property int repoSearchDepth: 6
   property string selectedReasoningEffort: ""
+  property string reasoningHarness: ""
   readonly property real keyboardPageImpulse: keyboardLineImpulse * (740 / 360)
   property bool settingsLoaded: false
   // Keep the complete decoded object so adding a setting never erases fields
   // owned by a newer Ask build or the image-paste extension.
   property var persistedSettings: ({})
   property bool copyToastVisible: false
-  property bool migrationReady: false
-  property bool pendingPreferenceWrite: false
-
-  AgentPreferences {
-    id: migration
-    onResolved: {
-      root.migrationReady = true
-      if (root.pendingPreferenceWrite) settingsSaveTimer.restart()
-    }
+  function reasoningFor(harness) {
+    return harness && harness === reasoningHarness ? selectedReasoningEffort : ""
   }
+
   function showCopyToast() {
     copyToastFade.stop()
     copyToastCard.opacity = 1
@@ -98,6 +93,7 @@ Item {
       ? (repoDepth <= 0 ? 0 : Math.max(1, Math.min(128, Math.round(repoDepth))))
       : 6
     selectedReasoningEffort = String(data.reasoningEffort || "")
+    reasoningHarness = String(data.reasoningHarness ?? data.agent ?? "")
     settingsLoaded = true
   }
 
@@ -115,12 +111,6 @@ Item {
 
   function flushSettings() {
     if (!settingsLoaded) return
-    if (!migrationReady) {
-      pendingPreferenceWrite = true
-      migration.request(["show", "ask"])
-      return
-    }
-    pendingPreferenceWrite = false
     var output = {}
     var existing = persistedSettings && typeof persistedSettings === "object"
       && !Array.isArray(persistedSettings)
@@ -135,6 +125,7 @@ Item {
     output.fileEditCommand = fileEditCommand
     output.repoSearchDepth = repoSearchDepth
     output.reasoningEffort = selectedReasoningEffort
+    output.reasoningHarness = reasoningHarness
     persistedSettings = output
     settingsFile.setText(JSON.stringify(output, null, 2) + "\n")
   }
@@ -150,7 +141,7 @@ Item {
     // First run: the file does not exist yet. Without this the scale would
     // never be marked loaded and would never be written.
     onLoadFailed: function(error) {
-      if (error === FileViewError.FileNotFound) root.loadSettings("{}")
+      if (error === FileViewError.FileNotFound) root.loadSettings('{"launcherPreferencesVersion":1}')
       else root.settingsLoaded = false
     }
     onFileChanged: reload()
@@ -165,10 +156,11 @@ Item {
 
   Settings {
     id: settings
-    reasoningEffort: root.selectedReasoningEffort
+    reasoningEffort: root.reasoningFor(settings.agent)
     impulse: root.keyboardLineImpulse
     deceleration: root.keyboardDeceleration
-    onReasoningApplied: function(effort) {
+    onReasoningApplied: function(harness, effort) {
+      root.reasoningHarness = harness
       root.selectedReasoningEffort = effort
       settingsSaveTimer.restart()
     }
@@ -259,7 +251,6 @@ Item {
     conversation.keyboardDeceleration = Qt.binding(function() { return root.keyboardDeceleration })
     conversation.fileOpenCommand = Qt.binding(function() { return root.fileOpenCommand })
     conversation.fileEditCommand = Qt.binding(function() { return root.fileEditCommand })
-    conversation.reasoningEffort = root.selectedReasoningEffort
     conversation.settingsOpen = Qt.binding(function() { return settings.visible })
     conversation.fontScaleStepRequested.connect(function(step) { root.adjustFontScale(step) })
     conversation.fontScaleResetRequested.connect(function() { root.setFontScale(1) })
@@ -268,7 +259,7 @@ Item {
       else settings.open()
     })
     conversation.sessionRestartRequested.connect(function() {
-      conversation.reasoningEffort = root.selectedReasoningEffort
+      conversation.reasoningEffort = root.reasoningFor(conversation.agentName)
     })
     conversation.copyConfirmed.connect(function() { root.showCopyToast() })
     conversation.closed.connect(function() { root.removeConversation(conversation) })
@@ -283,7 +274,6 @@ Item {
   function open(payloadJson) {
     if (activeOverlay && activeOverlay.opened && !activeOverlay.pinned) return
     if (!settingsLoaded) settingsFile.text()
-    if (!migrationReady) migration.request(["show", "ask"])
     createConversation(payloadJson)
   }
 

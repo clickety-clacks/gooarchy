@@ -31,9 +31,9 @@ test("YOLO selects the adapter's full-access mode", () => {
 
 test("Ask leaves automatic review for a mode that asks", () => {
   assert.equal(agentModeFor("permission", codex), "read-only");
-  assert.equal(agentModeFor("permission", claude), "default");
+  assert.equal(agentModeFor("permission", claude, "claude"), "default");
   assert.equal(agentModeFor("permission",
-    { ...claude, currentModeId: "acceptEdits" }), "acceptEdits");
+    { ...claude, currentModeId: "acceptEdits" }, "claude"), "default");
 });
 
 test("no matching mode means no mode change", () => {

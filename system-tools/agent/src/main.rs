@@ -241,6 +241,16 @@ fn migrate_ask(settings: &mut Value, legacy_path: &Path) -> Result<bool, Failure
         settings["askMigration"] = json!(VERSION);
         return Ok(true);
     };
+    // A new launcher can save typography or scroll settings even while the
+    // separate agent preferences need repair. That file is not legacy.
+    if legacy["launcherPreferencesVersion"].as_u64() == Some(1)
+        && ["agent", "model", "permissionMode"]
+            .iter()
+            .all(|field| legacy.get(field).is_none())
+    {
+        settings["askMigration"] = json!(VERSION);
+        return Ok(true);
+    }
     let agent = legacy.get("agent").map(Value::as_str).unwrap_or(Some(""));
     let model = legacy.get("model").map(Value::as_str).unwrap_or(Some(""));
     let mode = legacy

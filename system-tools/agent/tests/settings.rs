@@ -194,3 +194,23 @@ fn concurrent_edits_preserve_fields_and_invalid_files_remain_untouched() {
     assert_eq!(profile.read("ask.json"), "{malformed");
     assert!(!profile.read("agent.json").contains("askMigration"));
 }
+
+#[test]
+fn early_launcher_only_write_does_not_create_legacy_overrides_after_repair() {
+    let profile = Profile::new();
+    profile.write("agent.json", "{broken");
+    profile.write(
+        "ask.json",
+        r#"{"launcherPreferencesVersion":1,"fontScale":1.25}"#,
+    );
+    profile.rejected(&["show", "ask"]);
+    profile.write(
+        "agent.json",
+        r#"{"version":1,"default":{"harness":"codex"},"overrides":{}}"#,
+    );
+    assert_eq!(
+        profile.call(&["show", "ask"])["harness"],
+        json!({"source":"shared","value":"codex"})
+    );
+    assert!(profile.read("ask.json").contains("1.25"));
+}

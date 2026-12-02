@@ -35,7 +35,7 @@ async function setPermissionMode(mode) {
 }
 
 async function applyAgentMode(mode) {
-  const modeId = agentModeFor(mode, sessionModes);
+  const modeId = agentModeFor(mode, sessionModes, agentName);
   if (!modeId)
     throw new Error("This adapter cannot enforce the selected permission mode. Choose a supported mode or harness in Settings (Ctrl+,).");
   if (sessionModes?.currentModeId === modeId) return;

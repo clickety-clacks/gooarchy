@@ -30,7 +30,7 @@ FloatingWindow {
     { label: "Sol (GPT-5.6)", value: "gpt-5.6-sol" },
     { label: "Astra", value: "gpt-6-astra" }
   ])
-  signal reasoningApplied(string reasoningEffort)
+  signal reasoningApplied(string harness, string reasoningEffort)
 
   AgentPreferences {
     id: commands
@@ -275,7 +275,7 @@ FloatingWindow {
             required property string modelData
             label: modelData || "System default"
             selected: root.reasoningEffort === modelData
-            onChosen: root.reasoningApplied(modelData)
+            onChosen: root.reasoningApplied(root.agent, modelData)
           }
         }
       }
