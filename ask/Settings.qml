@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Io
 
 FloatingWindow {
   id: root
@@ -19,18 +20,15 @@ FloatingWindow {
   readonly property string model: preferences?.model.value || ""
 
   property string reasoningEffort: ""
-  readonly property var modelChoices: [{ label: "System harness settings", value: "" }].concat(agent === "claude" ? [
-    { label: "Opus 4.8", value: "claude-opus-4-8" },
-    { label: "Opus 5", value: "claude-opus-5" },
-    { label: "Fable 5", value: "claude-fable-5" },
-    { label: "Fable 5.1", value: "claude-fable-5-1" }
-  ] : [
-    { label: "Luna", value: "gpt-5.6-luna" },
-    { label: "Terra", value: "gpt-5.6-terra" },
-    { label: "Sol (GPT-5.6)", value: "gpt-5.6-sol" },
-    { label: "Astra", value: "gpt-6-astra" }
-  ])
+  property var advertisedModels: []
+  property string catalogAgent: ""
+  property string catalogStatus: ""
+  readonly property string defaultModelLabel: "System harness settings"
+  readonly property var modelChoices: [{ label: defaultModelLabel, value: "" }].concat(advertisedModels)
   signal reasoningApplied(string harness, string reasoningEffort)
+  onAgentChanged: if (visible) refreshModels()
+  onModelChoicesChanged: Qt.callLater(root.syncModelIndex)
+  onModelChanged: Qt.callLater(root.syncModelIndex)
 
   AgentPreferences {
     id: commands
@@ -91,8 +89,8 @@ FloatingWindow {
   signal motionChanged(real impulse, real deceleration)
   signal resetRequested()
   function open() {
-    showScope(false)
     visible = true
+    showScope(false)
     curve.requestPaint()
     Qt.callLater(function() {
       if (!root.visible) return
@@ -114,6 +112,44 @@ FloatingWindow {
       }
     }
     modelSelect.currentIndex = -1
+  }
+
+  function refreshModels() {
+    if (!visible) return
+    advertisedModels = []
+    catalogStatus = agent ? "loading" : ""
+    syncModelIndex()
+    if (!agent || modelCatalog.running) return
+    catalogAgent = agent
+    modelCatalog.running = true
+  }
+
+  Process {
+    id: modelCatalog
+    command: Paths.agentBridge().concat(["--model-catalog", root.catalogAgent])
+    environment: ({
+      HUGINN_INTERNAL: "1",
+      ASK_AGENT: root.catalogAgent,
+      ASK_MODEL: "",
+      ASK_REASONING_EFFORT: "",
+      ASK_PERMISSION_MODE: "permission"
+    })
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!root.visible || root.catalogAgent !== root.agent) return
+        try {
+          var event = JSON.parse(line)
+          if (event.type !== "model_catalog" || !Array.isArray(event.models)) return
+          root.advertisedModels = event.models
+          root.catalogStatus = event.models.length ? "ready" : "empty"
+        } catch (error) {}
+      }
+    }
+    onExited: {
+      if (!root.visible || !root.agent) return
+      if (root.catalogAgent !== root.agent) Qt.callLater(root.refreshModels)
+      else if (root.catalogStatus === "loading") root.catalogStatus = "failed"
+    }
   }
 
   function setFromEndpoint(seconds, pixels) {
@@ -228,6 +264,14 @@ FloatingWindow {
           font.family: Style.font.family
           font.pixelSize: Style.font.body
           onActivated: root.setField("model", currentValue || "native")
+        }
+        Caption {
+          visible: text !== ""
+          text: root.catalogStatus === "loading" ? "Checking which models the harness offers…"
+            : root.catalogStatus === "failed" ? "Could not load models. Check that the harness and its adapter are installed and that you are signed in, then reopen Settings."
+            : root.catalogStatus === "empty" ? "The harness did not advertise model choices."
+            : root.catalogStatus === "ready" && modelSelect.currentIndex === -1 ? "The saved model is no longer offered. Choose an available model or use the harness default."
+            : ""
         }
         Button {
           visible: !root.shared

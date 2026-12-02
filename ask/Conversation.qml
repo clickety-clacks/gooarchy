@@ -271,18 +271,10 @@ Item {
   }
 
   readonly property var bridgeCommand: {
-    var raw = String(Quickshell.env("ASK_BRIDGE_COMMAND") || "").trim()
-    var prefix = []
-    if (raw !== "") {
-      try { prefix = JSON.parse(raw) } catch (error) { prefix = [] }
-    }
-    if (!Array.isArray(prefix) || prefix.length === 0) prefix = ["node"]
     return ["env", "HUGINN_INTERNAL=1", "ASK_AGENT=" + agentName,
       "ASK_MODEL=" + modelName,
       "ASK_PERMISSION_MODE=" + permissionMode,
-      "ASK_REASONING_EFFORT=" + reasoningEffort].concat(prefix).concat([
-      Paths.bridge("bridge.js")
-    ])
+      "ASK_REASONING_EFFORT=" + reasoningEffort].concat(Paths.agentBridge())
   }
 
   function requestCompletionAttention() {
@@ -1587,6 +1579,7 @@ Item {
         activeReply = -1
         activeReplyMessageId = ""
         statusText = String(event.message || "Session lost")
+        Qt.callLater(function() { prompt.forceActiveFocus() })
       }
     } catch (error) {}
   }
