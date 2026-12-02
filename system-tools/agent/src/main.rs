@@ -13,6 +13,8 @@ const HELP: &str = "Usage: gooarchy agent show default|TOOL
        gooarchy agent set default|TOOL model MODEL_ID|native [--for-harness HARNESS]
        gooarchy agent set default|TOOL permission ask|yolo [--confirm-yolo HARNESS]
        gooarchy agent clear default|TOOL harness|model|permission
+       gooarchy agent setup show|skip
+       gooarchy agent setup apply HARNESS MODEL PERMISSION [--confirm-yolo HARNESS]
 
 Settings belong to your account. Clearing a tool field follows the Gooarchy default.
 Shared YOLO allows tools using that harness to run without asking for approval.
@@ -29,6 +31,9 @@ fn main() -> ExitCode {
 fn entry() -> Result<(), Failure> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["setup", rest @ ..] = args.as_slice() {
+        return setup(rest);
+    }
     let (command, scope, field, value, expected_harness) = match args.as_slice() {
         [] | ["--help" | "-h"] => {
             print!("{HELP}");
@@ -73,6 +78,70 @@ fn entry() -> Result<(), Failure> {
         save(&path, &settings)?;
     }
     println!("{}", resolve(&settings, scope));
+    Ok(())
+}
+
+fn setup(args: &[&str]) -> Result<(), Failure> {
+    let (apply, skip) = match args {
+        ["show"] => (None, false),
+        ["skip"] => (None, true),
+        ["apply", harness, model, mode] => (Some((*harness, *model, *mode, None)), false),
+        ["apply", harness, model, "yolo", "--confirm-yolo", confirmed] => {
+            (Some((*harness, *model, "yolo", Some(*confirmed))), false)
+        }
+        _ => return failure("Run 'gooarchy agent --help' for setup commands."),
+    };
+    let dir = config_dir()?;
+    let _lock = lock(&dir)?;
+    let skipped = dir.join("agent-setup-skipped.json");
+    let path = dir.join("agent.json");
+    let done = || println!("{}", json!({"version": VERSION, "done": true}));
+    if read(&skipped, "Gooarchy setup completion")?.is_some() {
+        done();
+        return Ok(());
+    }
+    if skip {
+        // Skipping leaves all settings bytes alone, including malformed settings.
+        save(&skipped, &json!({"version": VERSION}))?;
+        done();
+        return Ok(());
+    }
+    let mut shared = load(&path)?;
+    if shared.get("firstLogin").and_then(Value::as_u64) == Some(VERSION) {
+        done();
+        return Ok(());
+    }
+    if let Some((harness, model, mode, confirmed)) = apply {
+        set(&mut shared, "default", "harness", harness, None)?;
+        if harness == "none" {
+            if model != "native" || mode != "ask" {
+                return failure("Choose a harness before configuring a model or full access.");
+            }
+            scope_values_mut(&mut shared, "default")
+                .as_object_mut()
+                .expect("validated shared settings")
+                .remove("model");
+        } else {
+            set(&mut shared, "default", "model", model, Some(harness))?;
+        }
+        set(&mut shared, "default", "permission", mode, confirmed)?;
+        // Completion and the selected defaults become visible in one rename.
+        shared["firstLogin"] = json!(VERSION);
+        save(&path, &shared)?;
+        done();
+        return Ok(());
+    }
+
+    // Preview Ask's migration in memory. The initial prompt, closing it, and
+    // skipping must never materialize an override or overwrite legacy settings.
+    let warning = match migrate_ask(&mut shared, &dir.join("ask.json")) {
+        Ok(_) => None,
+        Err(error) => Some(error.to_string()),
+    };
+    let mut effective = resolve(&shared, "ask");
+    effective["done"] = json!(false);
+    effective["warning"] = json!(warning);
+    println!("{effective}");
     Ok(())
 }
 
@@ -198,7 +267,10 @@ fn valid_preferences(fields: &Value) -> bool {
 fn save(path: &Path, settings: &Value) -> Result<(), Failure> {
     // The account lock ensures only one writer uses the staging path. A stale
     // stage after interruption cannot replace the last committed settings.
-    let stage = path.with_file_name(".agent.json.new");
+    let stage = path.with_file_name(format!(
+        ".{}.new",
+        path.file_name().unwrap().to_string_lossy()
+    ));
     let _ = fs::remove_file(&stage);
     let result = (|| -> std::io::Result<()> {
         let mut file = OpenOptions::new()
