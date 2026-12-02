@@ -174,6 +174,13 @@ elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.13-rc2 && $scottland_override ==
   [[ $repo_scottland_sunlight_version == 0.4.13-2 ]] ||
     fail_repository "Scottland v0.4.13-rc2 requires repository scottland-sunlight 0.4.13-2."
   scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
+elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.14-rc1 && $scottland_override == 0 ]]; then
+  [[ $repo_scottland_version == 0.4.14-1 ]] ||
+    fail_repository "Scottland v0.4.14-rc1 requires repository scottland 0.4.14-1."
+  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
+  [[ $repo_scottland_sunlight_version == 0.4.14-1 ]] ||
+    fail_repository "Scottland v0.4.14-rc1 requires repository scottland-sunlight 0.4.14-1."
+  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
 fi
 repo_scottland_metadata_available=1
 if ! repo_scottland_metadata=$(pacman -Si gooarchy/scottland 2>/dev/null); then
