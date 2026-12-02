@@ -10,7 +10,7 @@ use std::process::ExitCode;
 const VERSION: u64 = 1;
 const HELP: &str = "Usage: gooarchy agent show default|TOOL
        gooarchy agent set default|TOOL harness codex|claude|none
-       gooarchy agent set default|TOOL model MODEL_ID|native
+       gooarchy agent set default|TOOL model MODEL_ID|native [--for-harness HARNESS]
        gooarchy agent set default|TOOL permission ask|yolo [--confirm-yolo HARNESS]
        gooarchy agent clear default|TOOL harness|model|permission
 
@@ -29,7 +29,7 @@ fn main() -> ExitCode {
 fn entry() -> Result<(), Failure> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (command, scope, field, value, consent) = match args.as_slice() {
+    let (command, scope, field, value, expected_harness) = match args.as_slice() {
         [] | ["--help" | "-h"] => {
             print!("{HELP}");
             return Ok(());
@@ -60,7 +60,7 @@ fn entry() -> Result<(), Failure> {
     let mut settings = load(&path)?;
     let migrated = scope == "ask" && migrate_ask(&mut settings, &dir.join("ask.json"))?;
     if command == "set" {
-        set(&mut settings, scope, field, value, consent)?;
+        set(&mut settings, scope, field, value, expected_harness)?;
     } else if command == "clear" {
         if let Some(fields) = scope_values_mut(&mut settings, scope).as_object_mut() {
             fields.remove(field);
@@ -286,10 +286,13 @@ fn set(
     scope: &str,
     field: &str,
     value: &str,
-    consent: Option<&str>,
+    expected_harness: Option<&str>,
 ) -> Result<(), Failure> {
     let effective = resolve(settings, scope);
     let harness = effective["harness"]["value"].as_str();
+    if expected_harness.is_some() && expected_harness != harness {
+        return failure("The selected harness changed. Review the current settings and try again.");
+    }
     let stored = match (field, value) {
         ("harness", "none") => Value::Null,
         ("harness", harness) if valid_harness(harness) => json!(harness),
@@ -299,7 +302,7 @@ fn set(
             json!({"harness": harness, "id": (model != "native").then_some(model)})
         }
         ("permission", "ask") => json!({"mode": "ask"}),
-        ("permission", "yolo") if consent.is_some() && consent == harness => {
+        ("permission", "yolo") if expected_harness.is_some() => {
             let harness =
                 harness.ok_or_else(|| Failure::new("Choose a harness before enabling YOLO."))?;
             json!({"mode": "yolo", "harness": harness})

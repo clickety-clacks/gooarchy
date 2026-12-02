@@ -87,7 +87,22 @@ fn resolves_fields_independently_and_scopes_yolo_to_the_confirmed_harness() {
     let switched = profile.call(&["set", "ask", "harness", "claude"]);
     assert_eq!(switched["model"]["value"], Value::Null);
     assert_eq!(switched["permission"]["value"], "ask");
-    profile.call(&["set", "ask", "model", "claude-model"]);
+    profile.rejected(&[
+        "set",
+        "ask",
+        "model",
+        "codex-model",
+        "--for-harness",
+        "codex",
+    ]);
+    profile.call(&[
+        "set",
+        "ask",
+        "model",
+        "claude-model",
+        "--for-harness",
+        "claude",
+    ]);
     profile.call(&[
         "set",
         "ask",

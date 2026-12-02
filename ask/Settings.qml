@@ -45,6 +45,7 @@ FloatingWindow {
   function setField(field, value) {
     if (!preferences || commands.running) return
     if (value === "inherit") commands.request(["clear", scope, field])
+    else if (field === "model") commands.request(["set", scope, field, value, "--for-harness", agent])
     else commands.request(["set", scope, field, value])
   }
 
