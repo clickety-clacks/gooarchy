@@ -37,6 +37,72 @@ installs a different Gooarchy version, it then applies the newly received source
 upgrade with no local edits uses the packaged build. If the source merge or rebuild fails after
 package updates, the updater reports that separately.
 
+## First update from Gooarchy r263
+
+Gooarchy `0.0.1.r263.g0e85edc-1` predates `gooarchy update`. Use this one-time package-manager
+bootstrap before using the normal updater.
+
+First confirm the installed versions and package sources:
+
+```sh
+pacman -Q gooarchy scottland wayfire
+pacman -Qm scottland
+pacman-conf --repo-list
+pacman-conf SigLevel
+pacman-conf --repo gooarchy SigLevel
+pacman -Si gooarchy/gooarchy gooarchy/scottland
+```
+
+The starting packages must be Gooarchy `0.0.1.r263.g0e85edc-1`, Scottland `0.3.7-1`, and Wayfire
+`0.11.0-1`. `pacman -Qm scottland` must not list Scottland as a foreign package, and `pacman -Si`
+must show both target packages in the configured `[gooarchy]` repository. The global and `[gooarchy]`
+signature policies must require packages and trusted signatures (`PackageRequired
+PackageTrustedOnly`); keep the existing trusted Gooarchy signing key. Confirm the installed Scottland
+and Wayfire package archives and their detached signatures are available in
+`/var/cache/pacman/pkg/`; keep them until the updated desktop session is working. If any starting
+version differs, Scottland is foreign, the repository is missing, either target package is not from
+`gooarchy`, the signature policy or trusted key differs, package signatures fail, or either recovery
+archive is unavailable, stop before changing packages.
+
+Refresh Arch's signed keyring, then perform one full upgrade that explicitly selects the repository
+Gooarchy and Scottland packages:
+
+```sh
+sudo pacman -Sy --needed archlinux-keyring
+sudo pacman -Syu gooarchy/gooarchy gooarchy/scottland
+```
+
+Review the keyring transaction first. It must change only `archlinux-keyring`; stop if Pacman
+proposes another package or reports a signature error. Then review the complete system-upgrade
+transaction before confirming it. For the signed r373 repository, the selection must include Gooarchy
+`0.0.1.r373.g671e10b-1` and Scottland `0.4.13-2`, with Wayfire resolved in the same transaction.
+Cancel if the current repository offers different Gooarchy or Scottland versions, Scottland is not
+selected from `gooarchy`, or Pacman reports a signature or dependency error. Do not use `--nodeps`,
+`--overwrite`, `--noconfirm`, a signature override, or the installer for this migration.
+
+The r263 package does not install the newer Wayfire guard, so this first transaction can update
+Wayfire alongside Scottland. The incoming Gooarchy package hook adopts its source during the
+transaction. After it completes, check `pacman -Q gooarchy scottland wayfire archlinux-keyring` and
+`gooarchy source status`. Review Pacman's output for `.pacnew` or `.pacsave` files. Confirm your
+user-specific Super+Space binding and other session configuration are still present before logging
+out. Do not replace a missing or changed user setting with a default; stop and investigate it first.
+
+If the transaction fails after Scottland or Wayfire changed, restore the saved pair together in one
+signature-verified Pacman transaction before logging out:
+
+```sh
+sudo pacman -U \
+  /var/cache/pacman/pkg/scottland-0.3.7-1-x86_64.pkg.tar.zst \
+  /var/cache/pacman/pkg/wayfire-0.11.0-1-x86_64.pkg.tar.zst
+```
+
+Then confirm `pacman -Q scottland wayfire` shows the starting versions. If restoring the pair fails,
+do not log out or restart; stop and recover from a verified system backup. Restoring this pair does
+not roll back the other packages in the full system upgrade. Do not clear the package cache until the
+updated session has been confirmed. If Wayfire or Scottland changed, log out of Wayfire and log in
+again to start the updated desktop; if the kernel changed, restart after checking the package log.
+Use `gooarchy update` for later updates.
+
 ## First update from the November 13, 2026 release
 
 The updater that starts the transaction still comes from the previous release. If it fails with
