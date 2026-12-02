@@ -899,6 +899,9 @@ Item {
   }
 
   function handleVisibleSlotKey(event) {
+    // Pressing Control again starts the next numbered launcher chord.
+    if (root.menuOpen && !root.fileBrowserOpen && event.key === Qt.Key_Control)
+      return false
     if ((event.modifiers & Qt.ControlModifier) === 0) {
       root.lastVisibleShortcut = ""
       return false
