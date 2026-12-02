@@ -1342,6 +1342,9 @@ Item {
         return
       }
       root.sessionLost = false
+      root.permissionModePending = false
+      root.steeringSupported = false
+      root.steeringPending = false
       root.statusText = "Starting agent…"
       root.sessionRestartRequested()
       agent.running = true
