@@ -7,9 +7,11 @@ text to the agent.
 
 App search and paste work immediately. To send prompts, open Settings with
 **Ctrl+,**, choose Codex or Claude, and sign in to that harness from a terminal.
-Ask can use the harness's default model and thinking level or apply the choices
-made in Settings. The **Ask** and **YOLO** control switches permission modes
-for the current session and saves the choice for future sessions.
+The model picker shows the choices advertised by the selected harness's ACP
+adapter. Choose **System harness settings** to let the harness select its model.
+If the adapter stops offering a saved model, Ask keeps the preference visible
+so you can replace it explicitly. The **Ask** and **YOLO** control switches
+permission modes for the current session and saves the choice for future sessions.
 
 Claude requires a separately installed `claude-agent-acp` on PATH. Set
 `ASK_CLAUDE_ACP_COMMAND` to a JSON array of arguments if the adapter lives

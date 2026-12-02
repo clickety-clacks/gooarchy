@@ -15,6 +15,7 @@ import {
 } from "@agentclientprotocol/sdk";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const catalogOnly = process.argv[2] === "--model-catalog";
 function startupValue(resolve) {
   try { return resolve(); }
   catch (error) {
@@ -22,7 +23,8 @@ function startupValue(resolve) {
     process.exit(1);
   }
 }
-const agentName = startupValue(() => resolveHarness());
+const agentName = startupValue(() => resolveHarness(catalogOnly
+  ? { ASK_AGENT: process.argv[3] } : process.env));
 const agentCommand = startupValue(() => resolveAdapter(agentName, here));
 const cwd = process.env.ASK_CWD || process.env.HOME || process.cwd();
 let permissionMode = process.env.ASK_PERMISSION_MODE === "yolo" ? "yolo" : "permission";
@@ -60,6 +62,21 @@ function flatOptions(options) {
   return result;
 }
 
+function configOption(options, category, id) {
+  return (options || []).find(option => option.type === "select"
+    && (option.category === category || option.id === id));
+}
+
+function modelChoices(options) {
+  const model = configOption(options, "model", "model");
+  const choices = new Map();
+  for (const option of flatOptions(model?.options)) {
+    if (typeof option.value !== "string" || !option.value || choices.has(option.value)) continue;
+    choices.set(option.value, { label: option.name || option.value, value: option.value });
+  }
+  return [...choices.values()];
+}
+
 function matchingValue(config, wanted) {
   if (!wanted) return "";
   const option = flatOptions(config?.options).find(candidate => candidate.value === wanted);
@@ -70,20 +87,16 @@ async function applyRequestedModel(configOptions) {
   if (process.env.ASK_INSPECT_CONFIG === "1")
     emit({ type: "config_options", configOptions });
   const requests = [
-    { wanted: process.env.ASK_MODEL, ids: ["model"], categories: ["model"] },
+    { wanted: process.env.ASK_MODEL, id: "model", category: "model", label: "model" },
     { wanted: process.env.ASK_REASONING_EFFORT,
-      ids: ["reasoning_effort"], categories: ["thought_level"] },
+      id: "reasoning_effort", category: "thought_level", label: "thinking level" },
   ];
   for (const request of requests) {
     if (!request.wanted) continue;
-    const config = (configOptions || []).find((option) =>
-      request.ids.includes(option.id) || request.categories.includes(option.category));
-    // Claude's adapter resolves exact version IDs against its SDK metadata,
-    // including versioned IDs exposed under aliases such as opus[1m].
-    const value = matchingValue(config, request.wanted)
-      || (agentName === "claude" && config?.category === "model" ? request.wanted : "");
+    const config = configOption(configOptions, request.category, request.id);
+    const value = matchingValue(config, request.wanted);
     if (!config || !value) {
-      throw new Error(`Configured ACP option unavailable: ${request.wanted}`);
+      throw new Error(`The saved ${request.label} (${request.wanted}) is unavailable. Choose another value or the harness default in Ask Settings (Ctrl+,).`);
     }
     const response = await connection.setSessionConfigOption({
       sessionId,
@@ -97,6 +110,9 @@ async function applyRequestedModel(configOptions) {
 }
 
 const childEnvironment = { ...process.env, HUGINN_INTERNAL: "1" };
+// A settings lookup may use an existing authenticated harness, but must not
+// trigger codex-acp's optional automatic login during session setup.
+if (catalogOnly) delete childEnvironment.DEFAULT_AUTH_REQUEST;
 // ACP is the transport adapter; the installed system harness owns execution.
 // Explicit deployment overrides retain precedence. Never silently use the
 // adapter's transitive harness dependency when the system install is absent.
@@ -104,15 +120,6 @@ if (agentName === "codex")
   childEnvironment.CODEX_PATH = startupValue(() => resolveExecutable(agentName));
 else
   childEnvironment.CLAUDE_CODE_EXECUTABLE = startupValue(() => resolveExecutable(agentName));
-if (agentName === "codex") {
-  let codexConfig = {};
-  try { codexConfig = JSON.parse(process.env.CODEX_CONFIG || "{}"); } catch {}
-  if (process.env.ASK_MODEL) codexConfig.model = process.env.ASK_MODEL;
-  if (process.env.ASK_REASONING_EFFORT)
-    codexConfig.model_reasoning_effort = process.env.ASK_REASONING_EFFORT;
-  childEnvironment.CODEX_CONFIG = JSON.stringify(codexConfig);
-}
-
 const child = spawn(agentCommand[0], agentCommand.slice(1), {
   cwd,
   env: childEnvironment,
@@ -121,6 +128,7 @@ const child = spawn(agentCommand[0], agentCommand.slice(1), {
 
 child.stderr.setEncoding("utf8");
 child.stderr.on("data", (chunk) => {
+  if (catalogOnly) return;
   for (const line of String(chunk).split("\n")) {
     if (line.trim()) emit({ type: "diagnostic", text: line.trim() });
   }
@@ -140,6 +148,7 @@ const childExited = new Promise((resolve) => { childExitResolve = resolve; });
 
 const client = {
   sessionUpdate(params) {
+    if (catalogOnly) return Promise.resolve();
     const update = params.update || {};
     switch (update.sessionUpdate) {
       case "agent_message_chunk": {
@@ -166,6 +175,7 @@ const client = {
   },
 
   requestPermission(params) {
+    if (catalogOnly) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     const requestId = `permission-${++permissionSequence}`;
     const title = params.toolCall?.title || params.toolCall?.name || "Use a tool";
     const options = (params.options || []).map((option) => ({
@@ -201,15 +211,12 @@ async function start() {
   steeringSupported = initialized?._meta?.steering?.supported === true;
   imagePromptSupported = initialized?.agentCapabilities
     ?.promptCapabilities?.image === true;
-  const session = await connection.newSession({ cwd, mcpServers: [],
-    ...(agentName === "claude" && process.env.ASK_MODEL ? {
-      _meta: { claudeCode: { options: {
-        model: process.env.ASK_MODEL,
-        settings: { model: process.env.ASK_MODEL, availableModels: [process.env.ASK_MODEL] },
-      } } },
-    } : {}),
-  });
+  const session = await connection.newSession({ cwd, mcpServers: [] });
   sessionId = session.sessionId;
+  if (catalogOnly) {
+    if (!shuttingDown) emit({ type: "model_catalog", models: modelChoices(session.configOptions) });
+    return;
+  }
   sessionModes = session.modes || null;
   await applyAgentMode(permissionMode).catch((error) => {
     emit({ type: "status", text: `Agent permission mode not applied: ${error.message}` });
@@ -318,8 +325,7 @@ async function shutdown() {
   }
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-input.on("line", (line) => {
+function receiveInput(line) {
   let message;
   try {
     message = JSON.parse(line);
@@ -357,8 +363,13 @@ input.on("line", (line) => {
   } else if (message.type === "close") {
     shutdown().finally(() => process.exit(0));
   }
-});
-input.on("close", () => shutdown());
+}
+
+if (!catalogOnly) {
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  input.on("line", receiveInput);
+  input.on("close", () => shutdown());
+}
 
 child.on("exit", (code, signal) => {
   childExitResolve({ code, signal });
@@ -375,8 +386,14 @@ child.on("error", (error) => {
 process.on("SIGTERM", () => shutdown().finally(() => process.exit(0)));
 process.on("SIGINT", () => shutdown().finally(() => process.exit(0)));
 
-start().catch((error) => {
+const catalogTimeout = catalogOnly ? setTimeout(() => {
+  emit({ type: "fatal", message: "The harness did not return a model list in time." });
+  shutdown().finally(() => process.exit(1));
+}, 10000) : null;
+start().then(() => {
+  if (catalogOnly && !shuttingDown) return shutdown().finally(() => process.exit(0));
+}).catch((error) => {
+  if (shuttingDown) return;
   emit({ type: "fatal", message: explainHarnessError(error, agentName) });
-  child.kill("SIGTERM");
-  process.exit(1);
-});
+  return shutdown().finally(() => process.exit(1));
+}).finally(() => clearTimeout(catalogTimeout));
