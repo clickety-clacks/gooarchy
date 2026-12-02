@@ -887,8 +887,8 @@ Item {
     var menuIndex = root.menuShortcutFirst + slot
     if (!root.menuOpen || root.menuShortcutFirst < 0
         || menuIndex > root.menuShortcutLast) return false
-    var menuToken = "menu:" + menuIndex
-    if (root.lastVisibleShortcut === menuToken) {
+    var menuToken = "menu:" + menuIndex + ":" + root.rowIdentity(menuSearch.rows[menuIndex])
+    if (root.lastVisibleShortcut === menuToken && root.menuIndex === menuIndex) {
       root.lastVisibleShortcut = ""
       root.menuActivate()
       return true
