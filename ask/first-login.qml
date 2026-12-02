@@ -111,21 +111,51 @@ ShellRoot {
   }
 
   component SetupButton: Button {
-    palette.button: AskPalette.menu.background
-    palette.buttonText: AskPalette.menu.text
-    palette.mid: AskPalette.menu.border
-    palette.highlight: AskPalette.accent
-    palette.highlightedText: AskPalette.menu.background
+    id: button
+    implicitHeight: 36
+    leftPadding: 14
+    rightPadding: 14
+    contentItem: Text {
+      text: button.text
+      color: button.enabled ? AskPalette.menu.text : AskPalette.menu.border
+      font.pixelSize: Style.font.body
+      horizontalAlignment: Text.AlignHCenter
+      verticalAlignment: Text.AlignVCenter
+    }
+    background: Rectangle {
+      radius: 6
+      color: button.down ? AskPalette.menu.border : AskPalette.menu.background
+      border.color: button.activeFocus ? AskPalette.accent : AskPalette.menu.border
+    }
   }
 
   component SetupChoice: ComboBox {
+    id: choice
+    implicitHeight: 36
+    leftPadding: 10
+    rightPadding: 32
     palette.base: AskPalette.menu.background
     palette.text: AskPalette.menu.text
-    palette.button: AskPalette.menu.background
-    palette.buttonText: AskPalette.menu.text
-    palette.mid: AskPalette.menu.border
     palette.highlight: AskPalette.accent
     palette.highlightedText: AskPalette.menu.background
+    contentItem: Text {
+      text: choice.displayText
+      color: AskPalette.menu.text
+      font.pixelSize: Style.font.body
+      verticalAlignment: Text.AlignVCenter
+      elide: Text.ElideRight
+    }
+    indicator: Text {
+      x: choice.width - width - 10
+      y: (choice.height - height) / 2
+      text: "▾"
+      color: AskPalette.menu.text
+    }
+    background: Rectangle {
+      radius: 6
+      color: AskPalette.menu.background
+      border.color: choice.activeFocus ? AskPalette.accent : AskPalette.menu.border
+    }
   }
 
   FloatingWindow {
