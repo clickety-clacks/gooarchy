@@ -28,7 +28,10 @@ const effort = {
 const updatedEfforts = {
   ...effort, options: [{ name: "High", value: "high" }], currentValue: "high"
 };
-save({ codexConfig: process.env.CODEX_CONFIG || null });
+save({
+  codexConfig: process.env.CODEX_CONFIG || null,
+  autoAuth: process.env.DEFAULT_AUTH_REQUEST || null,
+});
 const input = createInterface({ input: process.stdin });
 for await (const line of input) {
   const message = JSON.parse(line);
@@ -61,6 +64,7 @@ async function exercise(t, harness, settings, catalog = false) {
       CODEX_PATH: process.execPath,
       CLAUDE_CODE_EXECUTABLE: process.execPath,
       CODEX_CONFIG: '{"model":"provider-default"}',
+      DEFAULT_AUTH_REQUEST: '{"methodId":"fixture-login"}',
       ...settings,
     },
     stdio: ["pipe", "pipe", "inherit"],
@@ -91,6 +95,7 @@ for (const harness of ["codex", "claude"]) {
     assert.deepEqual(messages.map(message => message.method), ["initialize", "session/new", "session/close"]);
     assert.equal(messages[1].params._meta, undefined);
     assert.equal(environment.codexConfig, '{"model":"provider-default"}');
+    assert.equal(environment.autoAuth, null);
   });
 
   test(`${harness} applies the advertised model before its supported thinking level`, { timeout: 5000 }, async t => {
@@ -105,6 +110,7 @@ for (const harness of ["codex", "claude"]) {
       ["provider-model", harness + "-catalog-id"], ["thinking", "high"],
     ]);
     assert.equal(environment.codexConfig, '{"model":"provider-default"}');
+    assert.equal(environment.autoAuth, '{"methodId":"fixture-login"}');
   });
 }
 

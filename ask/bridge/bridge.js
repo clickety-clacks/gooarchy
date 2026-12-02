@@ -110,6 +110,9 @@ async function applyRequestedModel(configOptions) {
 }
 
 const childEnvironment = { ...process.env, HUGINN_INTERNAL: "1" };
+// A settings lookup may use an existing authenticated harness, but must not
+// trigger codex-acp's optional automatic login during session setup.
+if (catalogOnly) delete childEnvironment.DEFAULT_AUTH_REQUEST;
 // ACP is the transport adapter; the installed system harness owns execution.
 // Explicit deployment overrides retain precedence. Never silently use the
 // adapter's transitive harness dependency when the system install is absent.
