@@ -45,6 +45,9 @@ fn entry() -> Result<(), Failure> {
             "--confirm-yolo",
             harness,
         ] => ("set", *scope, "permission", "yolo", Some(*harness)),
+        ["set", scope, "model", value, "--for-harness", harness] => {
+            ("set", *scope, "model", *value, Some(*harness))
+        }
         _ => return failure("Run 'gooarchy agent --help' for settings commands."),
     };
     if !valid_scope(scope)
