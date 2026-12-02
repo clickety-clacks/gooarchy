@@ -40,7 +40,10 @@ for await (const line of input) {
   const version = params?.protocolVersion;
   if (method === "initialize") send({ id, result: { protocolVersion: version } });
   if (method === "session/new") send({ id, result: {
-    sessionId: "fixture", configOptions: [models, effort]
+    sessionId: "fixture", configOptions: [models, effort],
+    modes: { currentModeId: "default", availableModes: [
+      { id: "default", name: "Ask", _meta: { kind: "standard" } }
+    ] }
   } });
   if (method === "session/set_config_option") send({ id, result: {
     configOptions: [models, updatedEfforts]

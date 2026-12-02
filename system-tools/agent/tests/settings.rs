@@ -1,0 +1,216 @@
+use serde_json::{Value, json};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Profile(PathBuf);
+
+impl Profile {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("gooarchy-agent-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(directory.join("gooarchy")).unwrap();
+        Self(directory)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gooarchy-agent"));
+        command.env("XDG_CONFIG_HOME", &self.0).args(args);
+        command
+    }
+
+    fn call(&self, args: &[&str]) -> Value {
+        let output = self.command(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn rejected(&self, args: &[&str]) -> Output {
+        let output = self.command(args).output().unwrap();
+        assert!(!output.status.success());
+        output
+    }
+
+    fn write(&self, name: &str, data: &str) {
+        fs::write(self.0.join("gooarchy").join(name), data).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join("gooarchy").join(name)).unwrap()
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn resolves_fields_independently_and_scopes_yolo_to_the_confirmed_harness() {
+    let profile = Profile::new();
+    let fresh = profile.call(&["show", "ask"]);
+    assert_eq!(fresh["harness"]["value"], Value::Null);
+    assert_eq!(fresh["permission"]["value"], "ask");
+    profile.call(&["set", "default", "harness", "codex"]);
+    profile.call(&["set", "default", "model", "codex-model"]);
+    profile.rejected(&["set", "default", "permission", "yolo"]);
+    profile.rejected(&[
+        "set",
+        "default",
+        "permission",
+        "yolo",
+        "--confirm-yolo",
+        "claude",
+    ]);
+    profile.call(&[
+        "set",
+        "default",
+        "permission",
+        "yolo",
+        "--confirm-yolo",
+        "codex",
+    ]);
+    let inherited = profile.call(&["show", "ask"]);
+    assert_eq!(inherited["model"]["value"], "codex-model");
+    assert_eq!(inherited["permission"]["value"], "yolo");
+
+    let switched = profile.call(&["set", "ask", "harness", "claude"]);
+    assert_eq!(switched["model"]["value"], Value::Null);
+    assert_eq!(switched["permission"]["value"], "ask");
+    profile.rejected(&[
+        "set",
+        "ask",
+        "model",
+        "codex-model",
+        "--for-harness",
+        "codex",
+    ]);
+    profile.call(&[
+        "set",
+        "ask",
+        "model",
+        "claude-model",
+        "--for-harness",
+        "claude",
+    ]);
+    profile.call(&[
+        "set",
+        "ask",
+        "permission",
+        "yolo",
+        "--confirm-yolo",
+        "claude",
+    ]);
+    let inactive = profile.call(&["clear", "ask", "harness"]);
+    assert_eq!(inactive["model"]["value"], Value::Null);
+    assert_eq!(inactive["model"]["inactive"], true);
+    assert_eq!(inactive["permission"]["value"], "ask");
+    assert_eq!(inactive["permission"]["inactive"], true);
+
+    let native = profile.call(&["set", "ask", "model", "native"]);
+    assert_eq!(native["model"]["value"], Value::Null);
+    assert_eq!(native["model"]["source"], "tool");
+    let disabled = profile.call(&["set", "ask", "harness", "none"]);
+    assert_eq!(
+        disabled["harness"],
+        json!({"value": null, "source": "tool"})
+    );
+    let another_tool = profile.call(&["show", "another-tool"]);
+    assert_eq!(another_tool["model"]["value"], "codex-model");
+    assert_eq!(another_tool["permission"]["value"], "yolo");
+}
+
+#[test]
+fn migrates_only_ask_and_does_not_restore_cleared_fields() {
+    let profile = Profile::new();
+    let legacy = r#"{"agent":"claude","model":"old-model","permissionMode":"yolo","reasoningEffort":"high"}"#;
+    profile.write("ask.json", legacy);
+    profile.write(".agent.json.new", r#"{"interrupted":true}"#);
+    profile.call(&["set", "default", "harness", "codex"]);
+    let migrated = profile.call(&["show", "ask"]);
+    assert_eq!(migrated["harness"]["value"], "claude");
+    assert_eq!(migrated["model"]["value"], "old-model");
+    assert_eq!(migrated["permission"]["value"], "yolo");
+    assert_eq!(
+        profile.call(&["show", "another-tool"])["permission"]["value"],
+        "ask"
+    );
+    profile.call(&["clear", "ask", "permission"]);
+    assert_eq!(profile.call(&["show", "ask"])["permission"]["value"], "ask");
+    assert_eq!(profile.read("ask.json"), legacy);
+    assert!(!profile.read("agent.json").contains("reasoningEffort"));
+}
+
+#[test]
+fn migration_keeps_new_choices_and_safe_intentional_unset_values() {
+    let profile = Profile::new();
+    profile.write("agent.json", r#"{"version":1,"default":{"harness":"codex"},"overrides":{"ask":{"model":{"harness":"codex","id":"existing"}}}}"#);
+    profile.write("ask.json", r#"{"agent":"","permissionMode":"yolo"}"#);
+    let migrated = profile.call(&["show", "ask"]);
+    assert_eq!(migrated["harness"]["value"], Value::Null);
+    assert_eq!(migrated["permission"]["value"], "ask");
+    assert_eq!(migrated["model"]["inactive"], true);
+    let enabled = profile.call(&["clear", "ask", "harness"]);
+    assert_eq!(enabled["model"]["value"], "existing");
+}
+
+#[test]
+fn concurrent_edits_preserve_fields_and_invalid_files_remain_untouched() {
+    let profile = Profile::new();
+    profile.call(&["set", "default", "harness", "codex"]);
+    let mut model = profile
+        .command(&["set", "default", "model", "model-one"])
+        .spawn()
+        .unwrap();
+    let mut policy = profile
+        .command(&["set", "ask", "permission", "ask"])
+        .spawn()
+        .unwrap();
+    assert!(model.wait().unwrap().success());
+    assert!(policy.wait().unwrap().success());
+    let resolved = profile.call(&["show", "ask"]);
+    assert_eq!(resolved["model"]["value"], "model-one");
+    assert_eq!(resolved["permission"]["source"], "tool");
+
+    for invalid in ["[invalid", r#"{"version":2,"default":{},"overrides":{}}"#] {
+        profile.write("agent.json", invalid);
+        profile.rejected(&["show", "ask"]);
+        profile.rejected(&["set", "default", "harness", "claude"]);
+        assert_eq!(profile.read("agent.json"), invalid);
+    }
+    profile.write("agent.json", r#"{"version":1,"default":{},"overrides":{}}"#);
+    profile.write("ask.json", "{malformed");
+    profile.rejected(&["show", "ask"]);
+    assert_eq!(profile.read("ask.json"), "{malformed");
+    assert!(!profile.read("agent.json").contains("askMigration"));
+}
+
+#[test]
+fn early_launcher_only_write_does_not_create_legacy_overrides_after_repair() {
+    let profile = Profile::new();
+    profile.write("agent.json", "{broken");
+    profile.write(
+        "ask.json",
+        r#"{"launcherPreferencesVersion":1,"fontScale":1.25}"#,
+    );
+    profile.rejected(&["show", "ask"]);
+    profile.write(
+        "agent.json",
+        r#"{"version":1,"default":{"harness":"codex"},"overrides":{}}"#,
+    );
+    assert_eq!(
+        profile.call(&["show", "ask"])["harness"],
+        json!({"source":"shared","value":"codex"})
+    );
+    assert!(profile.read("ask.json").contains("1.25"));
+}
