@@ -76,7 +76,14 @@ FloatingWindow {
 
   Process {
     id: modelCatalog
-    command: ["node", Paths.bridge("bridge.js"), "--model-catalog", root.catalogAgent]
+    command: Paths.agentBridge().concat(["--model-catalog", root.catalogAgent])
+    environment: ({
+      HUGINN_INTERNAL: "1",
+      ASK_AGENT: root.catalogAgent,
+      ASK_MODEL: "",
+      ASK_REASONING_EFFORT: "",
+      ASK_PERMISSION_MODE: "permission"
+    })
     stdout: SplitParser {
       onRead: function(line) {
         if (!root.visible || root.catalogAgent !== root.agent) return
