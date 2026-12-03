@@ -104,7 +104,6 @@ package() {
   install -Dm644 "$snapshot/ask/org.gooarchy.Ask.desktop" "$pkgdir/usr/share/applications/org.gooarchy.Ask.desktop"
   install -dm755 "$ask_dir/bridge" "$ask_licenses"
   install -m644 "$snapshot/ask/"*.qml "$snapshot/ask/qmldir" "$snapshot/ask/PROVENANCE.md" "$snapshot/ask/README.md" "$ask_dir/"
-  install -m644 "$snapshot/ask/harness-sign-in.sh" "$ask_dir/"
   local script
   for script in "$srcdir/ask-bridge/"*.js; do
     [[ $script == *.test.js ]] || install -m644 "$script" "$ask_dir/bridge/"

@@ -53,7 +53,7 @@ ShellRoot {
           var provider = result.appliedHarness === "codex" ? "Codex" : "Claude"
           Quickshell.execDetached({
             command: ["ghostty", "--title=" + provider + " sign-in", "--wait-after-command=true",
-              "-e", "/bin/sh", Quickshell.shellDir + "/harness-sign-in.sh", result.appliedHarness],
+              "-e", "node", Paths.bridge("harness-sign-in.js"), result.appliedHarness],
             workingDirectory: Quickshell.env("HOME")
           })
         }
