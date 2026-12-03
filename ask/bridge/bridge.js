@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { resolveHarness, resolveExecutable, resolveAdapter } from "./harness-policy.js";
+import { resolveHarness, resolveExecutable, resolveAdapter, providerEnvironment } from "./harness-policy.js";
 import { explainHarnessError, needsNewSession } from "./harness-errors.js";
 import { agentModeFor } from "./permission-mode.js";
 import {
@@ -114,11 +114,12 @@ async function applyRequestedModel(configOptions) {
   }
 }
 
-const childEnvironment = { ...process.env, HUGINN_INTERNAL: "1" };
+const childEnvironment = startupValue(() => providerEnvironment(agentName));
+childEnvironment.HUGINN_INTERNAL = "1";
 // A settings lookup may use an existing authenticated harness, but must not
 // trigger codex-acp's optional automatic login during session setup.
 if (catalogOnly) delete childEnvironment.DEFAULT_AUTH_REQUEST;
-// ACP is the transport adapter; the installed system harness owns execution.
+// ACP is the transport adapter; the selected provider CLI owns execution.
 // Explicit deployment overrides retain precedence. Never silently use the
 // adapter's transitive harness dependency when the system install is absent.
 if (agentName === "codex")

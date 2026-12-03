@@ -1,4 +1,4 @@
-import { accessSync, statSync, constants } from "node:fs";
+import { accessSync, mkdirSync, statSync, constants } from "node:fs";
 import { join } from "node:path";
 
 export function resolveHarness(env = process.env) {
@@ -22,23 +22,40 @@ function executablePath(executable, path) {
   return "";
 }
 
-function installedExecutable(name, env) {
-  return executablePath(name, env.PATH)
-    || (env.HOME ? executablePath(join(env.HOME, ".local", "bin", name), "") : "");
+function runtimeExecutable(name, env) {
+  const dataHome = env.XDG_DATA_HOME || (env.HOME && join(env.HOME, ".local", "share"));
+  return dataHome ? executablePath(join(dataHome, "gooarchy", "ask", "runtime", "bin", name), "") : "";
+}
+
+const runtimePrefix = '${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime';
+const codexInstall = `npm install --prefix "${runtimePrefix}" -g @openai/codex`;
+const claudeInstall = `npm_config_allow_scripts=@anthropic-ai/claude-code npm install --prefix "${runtimePrefix}" -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp`;
+
+function runtimeRecovery(name, command) {
+  return `${name} is missing from Gooarchy Ask's runtime. With npm available, run ${command} and retry.`;
+}
+
+export function providerEnvironment(agent, env = process.env) {
+  const stateHome = env.XDG_STATE_HOME || (env.HOME && join(env.HOME, ".local", "state"));
+  if (!stateHome) throw new Error("Gooarchy Ask needs HOME or XDG_STATE_HOME for its provider state.");
+  const state = join(stateHome, "gooarchy", "ask", "providers", agent);
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  // Login and ACP use the same store without sharing the terminal's provider state.
+  return agent === "codex"
+    ? { ...env, CODEX_HOME: state }
+    : { ...env, CLAUDE_CONFIG_DIR: state, DISABLE_UPDATES: "1" };
 }
 
 export function resolveExecutable(agent, env = process.env) {
   const key = agent === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE";
   const override = env[key]?.trim();
-  const path = override ? executablePath(override, env.PATH) : installedExecutable(agent, env);
+  const path = override ? executablePath(override, env.PATH) : runtimeExecutable(agent, env);
   if (path) return path;
 
   const name = agent === "codex" ? "Codex" : "Claude Code";
   if (override)
     throw new Error(`${name} could not be launched: the configured executable in ${key} is missing or not executable. Correct or unset ${key}, then retry.`);
-  if (agent === "codex")
-    throw new Error("Codex is missing from PATH and ~/.local/bin. Install the Arch package with sudo pacman -S openai-codex, then retry.");
-  throw new Error("Claude Code is missing from PATH and ~/.local/bin. Install it from https://code.claude.com/docs/en/setup, then retry.");
+  throw new Error(runtimeRecovery(name, agent === "codex" ? codexInstall : claudeInstall));
 }
 
 export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
@@ -51,9 +68,9 @@ export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
     throw new Error("The packaged Codex ACP adapter is missing or not executable. Reinstall the Gooarchy package, then retry.");
   }
   if (!raw) {
-    const path = installedExecutable("claude-agent-acp", env);
+    const path = runtimeExecutable("claude-agent-acp", env);
     if (path) return [path];
-    throw new Error('Claude ACP adapter is missing. Install npm with sudo pacman -S npm if needed, then run npm install --prefix "$HOME/.local" -g @agentclientprotocol/claude-agent-acp and retry.');
+    throw new Error(runtimeRecovery("Claude ACP adapter", claudeInstall));
   }
 
   let command;

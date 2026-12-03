@@ -2028,7 +2028,8 @@ Item {
               width: parent.width - x
               anchors.verticalCenter: parent.verticalCenter
               text: root.statusText
-              color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.42)
+              color: root.sessionLost ? root.foreground
+                : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.42)
               font.family: Style.font.family
               font.pixelSize: root.agentSize
               wrapMode: Text.Wrap

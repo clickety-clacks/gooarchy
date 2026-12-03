@@ -5,28 +5,46 @@ apps. Type a name, then select a result with an arrow key or the pointer.
 Enter opens the selected result. When no result is selected, Enter sends the
 text to the agent.
 
-App search and paste work immediately. To send prompts, open Settings with
-**Ctrl+,**, choose Codex or Claude, and sign in to that harness from a terminal.
+App search and paste work immediately. To send prompts, install and sign in to
+a provider as described below, then select it in Settings with **Ctrl+,**.
 The model picker shows the choices advertised by the selected harness's ACP
 adapter. Choose **System harness settings** to let the harness select its model.
 If the adapter stops offering a saved model, Ask keeps the preference visible
 so you can replace it explicitly. The **Ask** and **YOLO** control switches
 permission modes for the current session and saves the choice for future sessions.
 
-Gooarchy installs the Arch `openai-codex` package and ships its ACP adapter.
-If either is missing, reinstall `openai-codex` or `gooarchy`, respectively.
+### Provider installation and sign-in
 
-For Claude, [install Claude Code](https://code.claude.com/docs/en/setup) and
-install the [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
-as your own user:
+Ask ships its Codex ACP adapter. Install the [Codex CLI](https://github.com/openai/codex)
+or [Claude Code](https://code.claude.com/docs/en/setup) and its
+[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) using
+npm as your own user. This prefix stays outside the shared PATH.
 
 ```sh
-sudo pacman -S --needed npm
-npm install --prefix "$HOME/.local" -g @agentclientprotocol/claude-agent-acp
+runtime="${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime"
+
+# Codex
+npm install --prefix "$runtime" -g @openai/codex
+
+# Claude
+npm_config_allow_scripts=@anthropic-ai/claude-code npm install --prefix "$runtime" -g \
+  @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
 ```
 
-Ask searches the launcher PATH first and then `~/.local/bin` for externally
-installed executables. For custom installations, set `CODEX_PATH` or
+Rerun the relevant install command to update that runtime. Sign in through the
+provider's own CLI using Ask's separate state directory:
+
+```sh
+state="${XDG_STATE_HOME:-$HOME/.local/state}/gooarchy/ask/providers"
+install -d -m 700 "$state/codex" "$state/claude"
+
+# Choose one provider
+CODEX_HOME="$state/codex" "$runtime/bin/codex" login
+CLAUDE_CONFIG_DIR="$state/claude" DISABLE_UPDATES=1 "$runtime/bin/claude" auth login
+```
+
+These logins are separate from any login you already use in a terminal.
+For custom installations, set `CODEX_PATH` or
 `CLAUDE_CODE_EXECUTABLE` to the harness executable and
 `ASK_CODEX_ACP_COMMAND` or `ASK_CLAUDE_ACP_COMMAND` to the adapter command as
 a JSON array of arguments.
