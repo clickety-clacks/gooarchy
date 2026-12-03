@@ -330,24 +330,23 @@ build_static_recipe() {
 }
 
 build_scottland() {
-  local source_dir="$work_dir/scottland-source" build_dir
+  local source_dir="$work_dir/scottland-source" build_dir="$work_dir/scottland-recipe"
   git clone --quiet "$scottland_repo" "$source_dir" || die "could not fetch the pinned Scottland source."
   git -C "$source_dir" -c advice.detachedHead=false checkout --quiet --force "refs/tags/$scottland_ref" ||
     die "could not check out the requested Scottland final tag."
   git -C "$source_dir" clean -qfdx
   scottland_source_revision=$(git -C "$source_dir" rev-parse HEAD)
-  build_dir="$source_dir/packaging/arch"
-  [[ -s $build_dir/PKGBUILD ]] || die "the pinned Scottland source has no packaging/arch/PKGBUILD."
+  [[ -s $source_dir/packaging/arch/PKGBUILD ]] || die "the pinned Scottland source has no packaging/arch/PKGBUILD."
   wayfire_package_version=$(pacman -Si extra/wayfire | awk -F: '/^[[:space:]]*Version[[:space:]]*:/ { sub(/^[[:space:]]*/, "", $2); print $2; exit }') ||
     die "could not read the current Arch wayfire version."
   wayfire_version=${wayfire_package_version#*:}
   wayfire_version=${wayfire_version%-*}
   [[ -n $wayfire_version ]] || die "Arch's current wayfire version is missing."
-  upstream_version=$(sed -n 's/^pkgver=//p' "$build_dir/PKGBUILD" | sed -n '1p')
+  upstream_version=$(sed -n 's/^pkgver=//p' "$source_dir/packaging/arch/PKGBUILD" | sed -n '1p')
   [[ -n $upstream_version ]] || die "Scottland's pinned PKGBUILD has no pkgver."
   revision_count=$(git -C "$source_dir" rev-list --count HEAD)
   scottland_package_version="$upstream_version.r$revision_count.g${scottland_source_revision:0:7}.wf$wayfire_version"
-  bash "$script_dir/pin-scottland-wayfire.sh" "$build_dir/PKGBUILD" "$wayfire_version" ||
+  bash "$script_dir/prepare-scottland-recipe.sh" "$source_dir" "$build_dir" "$wayfire_version" ||
     die "Scottland's PKGBUILD changed shape; refusing to build without the exact Wayfire dependency."
   sed -i "s/^pkgver=.*/pkgver=$scottland_package_version/" "$build_dir/PKGBUILD"
   grep -q "^pkgver=$scottland_package_version$" "$build_dir/PKGBUILD" ||
