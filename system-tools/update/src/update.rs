@@ -2,15 +2,15 @@ use common::Failure;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, ExitStatus, Output, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 
 const MINIMUM_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const PACMAN_LOG: &str = "/var/log/pacman.log";
 
-pub fn run_locked() -> ExitCode {
-    match lock_and_run() {
+pub fn run_locked(headless: bool) -> ExitCode {
+    match lock_and_run(headless) {
         Ok(status) => exit_status(status),
         Err(error) => fail(error),
     }
@@ -23,6 +23,63 @@ pub fn run_inhibited() -> ExitCode {
     }
 }
 
+pub fn run_headless() -> ExitCode {
+    let inhibitor = match acquire_headless_inhibitor() {
+        Ok(inhibitor) => inhibitor,
+        Err(error) => return fail(error),
+    };
+    let _inhibitor = inhibitor;
+    run_update(&mut io::empty(), &mut io::stdout().lock(), true)
+        .map_or_else(fail, |_| ExitCode::SUCCESS)
+}
+
+// Only the fixed pipe reader is elevated. The updater and all user-owned
+// source and AUR work remain in the caller's process and environment.
+struct HeadlessInhibitor(Child);
+
+impl Drop for HeadlessInhibitor {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
+fn acquire_headless_inhibitor() -> Result<HeadlessInhibitor, Failure> {
+    let child = Command::new("/usr/bin/sudo")
+        .args([
+            "-n",
+            "-u",
+            "root",
+            "--",
+            "/usr/bin/systemd-inhibit",
+            "--what=sleep",
+            "--why=Gooarchy system update",
+            "--mode=block",
+            "--",
+            "/usr/bin/sh",
+            "-c",
+            "printf ready; exec /usr/bin/cat >/dev/null",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            Failure::new(format!(
+                "cannot start the headless sleep inhibitor: {error}"
+            ))
+        })?;
+    let mut inhibitor = HeadlessInhibitor(child);
+    let mut ready = [0; 5];
+    // The helper starts only after logind grants the inhibitor.
+    let mut stdout = inhibitor.0.stdout.take().expect("piped inhibitor output");
+    if stdout.read_exact(&mut ready).is_err() || &ready != b"ready" {
+        return Err(Failure::new(
+            "headless updates require passwordless sudo and a working sleep inhibitor; no packages were changed",
+        ));
+    }
+    Ok(inhibitor)
+}
+
 pub fn pacman_guard() -> ExitCode {
     if env::var_os("GOOARCHY_UPDATE").as_deref() == Some(OsStr::new("1")) {
         ExitCode::SUCCESS
@@ -33,7 +90,11 @@ pub fn pacman_guard() -> ExitCode {
     }
 }
 
-pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(), Failure> {
+pub fn run_update(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    headless: bool,
+) -> Result<(), Failure> {
     require_commands(&[
         "pacman",
         "sudo",
@@ -75,11 +136,13 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
         output,
         "Undo: on Btrfs, restore the pre-update snapshot shown below; on other filesystems, reinstall prior package archives from the pacman cache when available."
     )?;
-    write!(output, "Continue? [y/N] ")?;
-    output.flush()?;
-    if !confirmed(input)? {
-        writeln!(output, "Update cancelled; no package changes were made.")?;
-        return Ok(());
+    if !headless {
+        write!(output, "Continue? [y/N] ")?;
+        output.flush()?;
+        if !confirmed(input)? {
+            writeln!(output, "Update cancelled; no package changes were made.")?;
+            return Ok(());
+        }
     }
 
     // Capture both archives before source refresh or the rebuild can clean its cache.
@@ -100,11 +163,11 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
     // Refresh the adopted source checkout before pacman can move Wayfire past the
     // installed local Scottland package's exact dependency.
     run_tool("gooarchy-source", &["update"])?;
-    pacman(&["-Sy", "--needed", "archlinux-keyring"])?;
+    pacman(headless, &["-Sy", "--needed", "archlinux-keyring"])?;
     let rebuild_scottland = if let Some(archives) = recovery.as_ref() {
         update_local_desktop(
             || {
-                pacman(&["-Syu", "--nodeps", "--ignore", "scottland"])?;
+                pacman(headless, &["-Syu", "--nodeps", "--ignore", "scottland"])?;
                 let changed = before.wayfire != package_version("wayfire")?;
                 if changed {
                     rebuild_local_scottland(local_scottland_source.as_ref().ok_or_else(|| {
@@ -113,13 +176,13 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
                 }
                 Ok(changed)
             },
-            || restore_desktop_packages(archives, &before),
+            || restore_desktop_packages(archives, &before, headless),
         )?
     } else {
         if before.scottland.is_some() {
-            pacman(&["-Syu", "gooarchy/scottland"])?;
+            pacman(headless, &["-Syu", "gooarchy/scottland"])?;
         } else {
-            pacman(&["-Syu"])?;
+            pacman(headless, &["-Syu"])?;
         }
         before.wayfire != package_version("wayfire")?
     };
@@ -180,7 +243,7 @@ pub fn run_update(input: &mut impl BufRead, output: &mut impl Write) -> Result<(
     Ok(())
 }
 
-fn lock_and_run() -> Result<ExitStatus, Failure> {
+fn lock_and_run(headless: bool) -> Result<ExitStatus, Failure> {
     let executable = env::current_exe()
         .map_err(|error| Failure::new(format!("cannot locate gooarchy-update: {error}")))?;
     let lock = lock_path()?;
@@ -188,7 +251,11 @@ fn lock_and_run() -> Result<ExitStatus, Failure> {
         .args(["--nonblock", "--conflict-exit-code", "75"])
         .arg(lock)
         .arg(executable)
-        .arg("--locked")
+        .arg(if headless {
+            "--locked-headless"
+        } else {
+            "--locked"
+        })
         .status()
         .map_err(|error| Failure::new(format!("cannot start the update lock: {error}")))
 }
@@ -395,15 +462,21 @@ fn report_version(
     Ok(())
 }
 
-fn pacman(args: &[&str]) -> Result<(), Failure> {
+fn pacman_command(headless: bool, args: &[&str]) -> Command {
     let mut command = Command::new("sudo");
+    if headless {
+        command.arg("-n");
+    }
+    command.args(["--", "env", "GOOARCHY_UPDATE=1", "pacman"]);
+    if headless && !args.contains(&"--noconfirm") {
+        command.arg("--noconfirm");
+    }
+    command.args(args);
     command
-        .arg("--")
-        .arg("env")
-        .arg("GOOARCHY_UPDATE=1")
-        .arg("pacman")
-        .args(args);
-    let status = command
+}
+
+fn pacman(headless: bool, args: &[&str]) -> Result<(), Failure> {
+    let status = pacman_command(headless, args)
         .status()
         .map_err(|error| Failure::new(format!("cannot start pacman: {error}")))?;
     if status.success() {
@@ -529,14 +602,18 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
         .collect()
 }
 
-fn restore_desktop_packages(archives: &[PathBuf], before: &Versions) -> Result<(), Failure> {
+fn restore_desktop_packages(
+    archives: &[PathBuf],
+    before: &Versions,
+    headless: bool,
+) -> Result<(), Failure> {
     let paths: Vec<String> = archives
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
     let mut args = vec!["-U", "--noconfirm", "--"];
     args.extend(paths.iter().map(String::as_str));
-    pacman(&args).map_err(|error| {
+    pacman(headless, &args).map_err(|error| {
         Failure::new(format!("{error}; recovery archives: {}", paths.join(", ")))
     })?;
     let restored = versions()?;
@@ -802,6 +879,34 @@ fn initramfs_failed(log: &str) -> bool {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn headless_pacman_requires_noninteractive_sudo_and_default_confirmations() {
+        let desktop = pacman_command(false, &["-Syu"]);
+        let headless = pacman_command(true, &["-Syu"]);
+        assert!(
+            desktop
+                .get_args()
+                .eq(["--", "env", "GOOARCHY_UPDATE=1", "pacman", "-Syu"])
+        );
+        assert!(headless.get_args().eq([
+            "-n",
+            "--",
+            "env",
+            "GOOARCHY_UPDATE=1",
+            "pacman",
+            "--noconfirm",
+            "-Syu",
+        ]));
+        let recovery = pacman_command(true, &["-U", "--noconfirm", "--", "/cache/package"]);
+        assert_eq!(
+            recovery
+                .get_args()
+                .filter(|arg| *arg == "--noconfirm")
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn failed_upgrade_clone_build_or_install_restores_the_pair_and_stops() {
