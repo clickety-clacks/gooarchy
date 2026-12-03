@@ -37,6 +37,24 @@ installs a different Gooarchy version, it then applies the newly received source
 upgrade with no local edits uses the packaged build. If the source merge or rebuild fails after
 package updates, the updater reports that separately.
 
+## Headless updates over SSH
+
+Use an existing passwordless sudo administrator account. Run the updater as that user,
+with no SSH pseudo-terminal:
+
+```sh
+ssh -T admin@example-host 'gooarchy update --headless --yes' </dev/null
+```
+
+Both options are required. `--yes` authorizes the transaction and Pacman's default
+answers. On a non-Btrfs root it also accepts updating without a Btrfs snapshot. The same
+disk-space, snapshot layout, package-signature and update recovery checks apply.
+
+The updater keeps the caller's source checkout, environment and update lock. It uses
+noninteractive sudo to acquire the sleep inhibitor before changing packages. Sudo and
+logind must permit that operation. The inhibitor is released when the updater exits.
+Run plain `gooarchy update` on the desktop for its normal inhibitor and confirmation prompt.
+
 ## First update from the November 13, 2026 release
 
 The updater that starts the transaction still comes from the previous release. If it fails with
