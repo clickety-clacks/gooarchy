@@ -24,7 +24,7 @@ ShellRoot {
   readonly property bool light: Application.styleHints.colorScheme === Qt.Light
   readonly property color surfaceColor: light ? "#f7faf8" : AskPalette.menu.background
   readonly property color textColor: light ? "#192721" : AskPalette.menu.text
-  readonly property color mutedColor: light ? "#4d625a" : "#a4b8af"
+  readonly property color mutedColor: light ? "#4d625a" : "#b8cdc3"
   readonly property color borderColor: light ? "#687a72" : AskPalette.menu.border
   readonly property color focusColor: light ? "#22674f" : AskPalette.accent
   readonly property color selectionColor: light ? "#d2e8df" : "#38564c"
