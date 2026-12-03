@@ -150,9 +150,10 @@ from source eligibility alone.
 
 ### Enroll and trust Gooarchy on stock Omarchy
 
-Scottland's Omarchy adapter uses the same `gooarchy-flavorings` package as Gooarchy. Before syncing
-or installing packages, download the public key from the pinned Gooarchy source and check its
-fingerprint:
+Scottland's Omarchy adapter can be installed without `gooarchy-flavorings`. The Gooarchy metapackage
+declares `gooarchy-flavorings` as a dependency; the documented Gooarchy route below also installs it
+explicitly in the same transaction as Scottland Core and the adapter. Before syncing or installing
+packages, download the public key from the pinned Gooarchy source and check its fingerprint:
 
 ```sh
 curl --fail --location --output gooarchy.asc \
@@ -190,11 +191,11 @@ directly through pacman on Omarchy.
 
 #### Flavorings in the package transaction
 
-The current release assets identify the Scottland core and adapter as `0.3.7-1` and Flavorings as
-`0.2.2-1`; the linked transaction uses version-neutral package names. Pacman resolves `agentd` and
-`agentd-attention` through Flavorings' declared dependencies, so do not add them as explicit targets.
-Include Flavorings in the same transaction as Scottland, before adapter setup; there is no separate
-Flavorings install afterward.
+The linked Scottland install steps use version-neutral package names from the signed repository;
+follow their package-verification steps to confirm the exact installed versions. Pacman resolves
+`agentd` and `agentd-attention` through Flavorings' declared dependencies, so do not add them as
+explicit targets. Include Flavorings with the Scottland core and adapter in the same package
+transaction, before adapter setup; there is no separate Flavorings install afterward.
 
 After the system update, follow Scottland's [Omarchy install and package verification
 steps](https://github.com/clickety-clacks/scottland/blob/main/README.md#install-and-upgrade-on-omarchy).
