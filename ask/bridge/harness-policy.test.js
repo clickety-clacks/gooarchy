@@ -83,16 +83,33 @@ test("Ask provider launches keep their state separate from the parent process", 
 });
 
 test("provider installs use Ask's npm, private prefix, and a child-only script rule", () => {
-  const env = { HOME: "/tmp/ask-home", PATH: "/usr/bin" };
-  const { command, env: installEnv } = providerInstallPlan("claude", env);
-  assert.equal(command[0], process.execPath);
-  assert.match(command[1], /\/node_modules\/npm\/bin\/npm-cli.js$/);
-  assert.equal(command[command.indexOf("--prefix") + 1],
-    "/tmp/ask-home/.local/share/gooarchy/ask/runtime");
-  assert.equal(installEnv.npm_config_allow_scripts, "@anthropic-ai/claude-code");
-  assert.equal(installEnv.PATH, env.PATH);
-  assert.equal(env.npm_config_allow_scripts, undefined);
-  assert.throws(() => providerInstallPlan("invalid", env), /Choose Codex or Claude/);
+  const home = mkdtempSync(join(tmpdir(), "ask-install-plan-"));
+  try {
+    const env = { HOME: home, PATH: "/usr/bin" };
+    const { command, env: installEnv } = providerInstallPlan("claude", env);
+    assert.equal(command[0], process.execPath);
+    assert.match(command[1], /\/node_modules\/npm\/bin\/npm-cli.js$/);
+    assert.equal(command[command.indexOf("--prefix") + 1],
+      join(home, ".local", "share", "gooarchy", "ask", "runtime"));
+    assert.equal(installEnv.npm_config_allow_scripts, "@anthropic-ai/claude-code");
+    assert.equal(installEnv.PATH, env.PATH);
+    assert.equal(env.npm_config_allow_scripts, undefined);
+    assert.throws(() => providerInstallPlan("invalid", env), /Choose Codex or Claude/);
+    assert.throws(() => providerInstallPlan("claude",
+      { ...env, CLAUDE_CONFIG_DIR: join(home, ".claude") }), /points to another profile/);
+    assert.throws(() => providerInstallPlan("claude",
+      { ...env, CLAUDE_CODE_EXECUTABLE: join(home, "missing") }), /configured executable/);
+    assert.throws(() => providerInstallPlan("claude",
+      { ...env, ASK_CLAUDE_ACP_COMMAND: '["/missing-adapter"]' }), /configured by ASK_CLAUDE_ACP_COMMAND/);
+    const cliOnly = providerInstallPlan("claude", {
+      ...env, ASK_CLAUDE_ACP_COMMAND: JSON.stringify([process.execPath]),
+    });
+    assert.deepEqual(cliOnly.command.slice(-1), ["@anthropic-ai/claude-code@2.1.335"]);
+    assert.equal(providerInstallPlan("claude", {
+      ...env, CLAUDE_CODE_EXECUTABLE: process.execPath,
+      ASK_CLAUDE_ACP_COMMAND: JSON.stringify([process.execPath]),
+    }), null);
+  } finally { rmSync(home, { recursive: true }); }
 });
 
 test("startup failures reach the popup as structured fatal events", () => {
@@ -107,6 +124,7 @@ test("startup failures reach the popup as structured fatal events", () => {
     ]) {
       const result = spawnSync(process.execPath, [new URL("bridge.js", import.meta.url).pathname], {
         env: { ...process.env, HOME: home, XDG_DATA_HOME: "", XDG_STATE_HOME: "",
+          CODEX_HOME: "", CLAUDE_CONFIG_DIR: "",
           ASK_ACP_COMMAND: "", ASK_CODEX_ACP_COMMAND: "", ASK_CLAUDE_ACP_COMMAND: "", ...overrides },
         encoding: "utf8", timeout: 10000,
       });

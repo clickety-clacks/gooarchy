@@ -29,8 +29,9 @@ node /usr/share/gooarchy/ask/bridge/provider-install.js codex
 node /usr/share/gooarchy/ask/bridge/provider-install.js claude
 ```
 
-Rerun the relevant install command to update that runtime. Sign in through the
-provider's own CLI using Ask's separate state directory:
+Use **Install or sign in…** in Ask Settings to install a missing runtime and
+open the provider's sign-in prompt. To sign in from your own terminal, use
+Ask's separate provider state directory:
 
 ```sh
 runtime="${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime"

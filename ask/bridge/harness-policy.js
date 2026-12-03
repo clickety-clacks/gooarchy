@@ -1,5 +1,5 @@
 import { accessSync, mkdirSync, statSync, constants } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function resolveHarness(env = process.env) {
@@ -41,11 +41,16 @@ function runtimeRecovery(name, agent) {
 
 export function providerInstallPlan(agent, env = process.env) {
   agent = resolveHarness({ ASK_AGENT: agent });
+  const { missing } = providerReadiness(agent, env);
+  if (!missing.length) return null;
   const prefix = runtimeDirectory(env);
   if (!prefix) throw new Error("Gooarchy Ask needs HOME or XDG_DATA_HOME for its provider runtime.");
   const npm = fileURLToPath(new URL("./node_modules/npm/bin/npm-cli.js", import.meta.url));
-  const packages = agent === "codex" ? ["@openai/codex@0.153.4"]
-    : ["@anthropic-ai/claude-code@2.1.335", "@agentclientprotocol/claude-agent-acp@0.114.0"];
+  const packages = [];
+  if (missing.includes("cli"))
+    packages.push(agent === "codex" ? "@openai/codex@0.153.4" : "@anthropic-ai/claude-code@2.1.335");
+  if (missing.includes("adapter"))
+    packages.push("@agentclientprotocol/claude-agent-acp@0.114.0");
   return {
     command: [process.execPath, npm, "install", "--global", "--prefix", prefix,
       "--cache", join(prefix, ".npm-cache"), "--no-audit", "--no-fund", ...packages],
@@ -109,4 +114,25 @@ export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
   const executable = executablePath(command[0], env.PATH);
   if (executable) return [executable, ...command.slice(1)];
   throw new Error(`The ACP adapter configured by ${key} (${command[0]}) is missing or not executable. Correct or unset ${key}, then retry.`);
+}
+
+export function providerReadiness(agent, env = process.env) {
+  agent = resolveHarness({ ASK_AGENT: agent });
+  const childEnv = providerEnvironment(agent, env);
+  const directory = dirname(fileURLToPath(import.meta.url));
+  const missing = [];
+  let message = "";
+  function probe(component, resolve) {
+    try {
+      return resolve();
+    } catch (error) {
+      if (error.code !== "ASK_PROVIDER_RUNTIME_MISSING") throw error;
+      missing.push(component);
+      message ||= error.message;
+      return null;
+    }
+  }
+  const adapter = probe("adapter", () => resolveAdapter(agent, directory, env));
+  const executable = probe("cli", () => resolveExecutable(agent, env));
+  return { executable, adapter, env: childEnv, missing, message };
 }

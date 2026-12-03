@@ -256,6 +256,14 @@ FloatingWindow {
           text: "Use Gooarchy default"
           onClicked: root.setField("harness", "inherit")
         }
+        Button {
+          visible: root.agent === "codex" || root.agent === "claude"
+          text: "Install or sign in…"
+          onClicked: Quickshell.execDetached({
+            command: Paths.providerSetup(root.agent),
+            workingDirectory: Quickshell.env("HOME")
+          })
+        }
 
         Label { text: "Model" }
         Caption { text: (root.model || "Harness default") + " · " + root.origin("model") }
