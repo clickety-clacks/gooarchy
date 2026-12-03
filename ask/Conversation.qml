@@ -436,7 +436,7 @@ Item {
       next.splice(i, 1)
       failedImageDrafts = next
       activeImageDraft = original
-      startPrompt(original.text, original.images, false)
+      startPrompt(original.text.trim(), original.images, false)
       return
     }
   }
