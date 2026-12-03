@@ -17,24 +17,23 @@ permission modes for the current session and saves the choice for future session
 
 Ask ships its Codex ACP adapter. Install the [Codex CLI](https://github.com/openai/codex)
 or [Claude Code](https://code.claude.com/docs/en/setup) and its
-[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) using
-npm as your own user. This prefix stays outside the shared PATH.
+[ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) as
+your own user. The install command uses Ask's packaged npm and keeps the
+provider runtime outside the shared PATH.
 
 ```sh
-runtime="${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime"
-
 # Codex
-npm install --prefix "$runtime" -g @openai/codex
+node /usr/share/gooarchy/ask/bridge/provider-install.js codex
 
 # Claude
-npm_config_allow_scripts=@anthropic-ai/claude-code npm install --prefix "$runtime" -g \
-  @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp
+node /usr/share/gooarchy/ask/bridge/provider-install.js claude
 ```
 
 Rerun the relevant install command to update that runtime. Sign in through the
 provider's own CLI using Ask's separate state directory:
 
 ```sh
+runtime="${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/gooarchy/ask/providers"
 install -d -m 700 "$state/codex" "$state/claude"
 

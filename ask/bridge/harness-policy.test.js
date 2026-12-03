@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { resolveHarness, resolveExecutable, resolveAdapter, providerEnvironment } from "./harness-policy.js";
+import { resolveHarness, resolveExecutable, resolveAdapter, providerEnvironment, providerInstallPlan } from "./harness-policy.js";
 
 test("a harness must be explicitly selected in Gooarchy Ask", () => {
   assert.throws(() => resolveHarness({}), /Choose a harness/);
@@ -40,9 +40,9 @@ test("private executable lookup preserves explicitly selected system overrides",
     const home = join(bin, "home");
     const local = join(home, ".local", "share", "gooarchy", "ask", "runtime", "bin");
     const env = { PATH: bin, HOME: home };
-    assert.throws(() => resolveExecutable("codex", env), /npm install.*@openai\/codex/);
+    assert.throws(() => resolveExecutable("codex", env), /provider-install.js codex/);
     writeFileSync(join(bin, "codex"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    assert.throws(() => resolveExecutable("codex", env), /npm install.*@openai\/codex/);
+    assert.throws(() => resolveExecutable("codex", env), /provider-install.js codex/);
     const executable = join(bin, "custom-harness");
     writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     assert.equal(resolveExecutable("codex", { ...env, CODEX_PATH: executable }), executable);
@@ -80,6 +80,19 @@ test("Ask provider launches keep their state separate from the parent process", 
     assert.throws(() => providerEnvironment("claude", { ...env, CLAUDE_CONFIG_DIR: join(home, ".claude") }),
       /CLAUDE_CONFIG_DIR points to another profile/);
   } finally { rmSync(home, { recursive: true }); }
+});
+
+test("provider installs use Ask's npm, private prefix, and a child-only script rule", () => {
+  const env = { HOME: "/tmp/ask-home", PATH: "/usr/bin" };
+  const { command, env: installEnv } = providerInstallPlan("claude", env);
+  assert.equal(command[0], process.execPath);
+  assert.match(command[1], /\/node_modules\/npm\/bin\/npm-cli.js$/);
+  assert.equal(command[command.indexOf("--prefix") + 1],
+    "/tmp/ask-home/.local/share/gooarchy/ask/runtime");
+  assert.equal(installEnv.npm_config_allow_scripts, "@anthropic-ai/claude-code");
+  assert.equal(installEnv.PATH, env.PATH);
+  assert.equal(env.npm_config_allow_scripts, undefined);
+  assert.throws(() => providerInstallPlan("invalid", env), /Choose Codex or Claude/);
 });
 
 test("startup failures reach the popup as structured fatal events", () => {

@@ -1,5 +1,6 @@
 import { accessSync, mkdirSync, statSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export function resolveHarness(env = process.env) {
   const agent = String(env.ASK_AGENT || "").trim();
@@ -22,17 +23,34 @@ function executablePath(executable, path) {
   return "";
 }
 
-function runtimeExecutable(name, env) {
+function runtimeDirectory(env) {
   const dataHome = env.XDG_DATA_HOME || (env.HOME && join(env.HOME, ".local", "share"));
-  return dataHome ? executablePath(join(dataHome, "gooarchy", "ask", "runtime", "bin", name), "") : "";
+  return dataHome ? resolve(dataHome, "gooarchy", "ask", "runtime") : "";
 }
 
-const runtimePrefix = '${XDG_DATA_HOME:-$HOME/.local/share}/gooarchy/ask/runtime';
-const codexInstall = `npm install --prefix "${runtimePrefix}" -g @openai/codex`;
-const claudeInstall = `npm_config_allow_scripts=@anthropic-ai/claude-code npm install --prefix "${runtimePrefix}" -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp`;
+function runtimeExecutable(name, env) {
+  const directory = runtimeDirectory(env);
+  return directory ? executablePath(join(directory, "bin", name), "") : "";
+}
 
-function runtimeRecovery(name, command) {
-  return `${name} is missing from Gooarchy Ask's runtime. With npm available, run ${command} and retry.`;
+function runtimeRecovery(name, agent) {
+  const error = new Error(`${name} is missing from Gooarchy Ask's runtime. Run node /usr/share/gooarchy/ask/bridge/provider-install.js ${agent} and retry.`);
+  error.code = "ASK_PROVIDER_RUNTIME_MISSING";
+  return error;
+}
+
+export function providerInstallPlan(agent, env = process.env) {
+  agent = resolveHarness({ ASK_AGENT: agent });
+  const prefix = runtimeDirectory(env);
+  if (!prefix) throw new Error("Gooarchy Ask needs HOME or XDG_DATA_HOME for its provider runtime.");
+  const npm = fileURLToPath(new URL("./node_modules/npm/bin/npm-cli.js", import.meta.url));
+  const packages = agent === "codex" ? ["@openai/codex@0.153.4"]
+    : ["@anthropic-ai/claude-code@2.1.335", "@agentclientprotocol/claude-agent-acp@0.114.0"];
+  return {
+    command: [process.execPath, npm, "install", "--global", "--prefix", prefix,
+      "--cache", join(prefix, ".npm-cache"), "--no-audit", "--no-fund", ...packages],
+    env: agent === "claude" ? { ...env, npm_config_allow_scripts: "@anthropic-ai/claude-code" } : env,
+  };
 }
 
 export function providerEnvironment(agent, env = process.env) {
@@ -63,7 +81,7 @@ export function resolveExecutable(agent, env = process.env) {
   const name = agent === "codex" ? "Codex" : "Claude Code";
   if (override)
     throw new Error(`${name} could not be launched: the configured executable in ${key} is missing or not executable. Correct or unset ${key}, then retry.`);
-  throw new Error(runtimeRecovery(name, agent === "codex" ? codexInstall : claudeInstall));
+  throw runtimeRecovery(name, agent);
 }
 
 export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
@@ -78,7 +96,7 @@ export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
   if (!raw) {
     const path = runtimeExecutable("claude-agent-acp", env);
     if (path) return [path];
-    throw new Error(runtimeRecovery("Claude ACP adapter", claudeInstall));
+    throw runtimeRecovery("Claude ACP adapter", agent);
   }
 
   let command;
