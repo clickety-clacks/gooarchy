@@ -128,7 +128,14 @@ fn setup(args: &[&str]) -> Result<(), Failure> {
         // Completion and the selected defaults become visible in one rename.
         shared["firstLogin"] = json!(VERSION);
         save(&path, &shared)?;
-        done();
+        if harness == "none" {
+            done();
+        } else {
+            println!(
+                "{}",
+                json!({"version": VERSION, "done": true, "appliedHarness": harness})
+            );
+        }
         return Ok(());
     }
 
