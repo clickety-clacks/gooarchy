@@ -39,6 +39,16 @@ for relative in \
   session/35-gooarchy-lock \
   session/gooarchy-lock.pam \
   session/35-gooarchy-lid \
+  session/45-gooarchy-ask \
+  session/autostart.d/46-gooarchy-agent-setup \
+  ask/gooarchy-ask \
+  ask/org.gooarchy.Ask.desktop \
+  ask/Main.qml \
+  ask/qmldir \
+  ask/PROVENANCE.md \
+  ask/README.md \
+  ask/LICENSE \
+  ask/licenses/fixture \
   session/autostart.d/45-gooarchy-clamshell \
   session/libexec/gooarchy-clamshell \
   session/03-link-gooarchy-agent-skills \
@@ -53,6 +63,9 @@ for binary in gooarchy gooarchy-look gooarchy-lock gooarchy-software gooarchy-so
 done
 mkdir -p "$tmp/src/gooarchy-source" "$tmp/src/tools/base" "$tmp/scottland-source"
 cp -a "$fixture/." "$tmp/src/gooarchy-source/"
+mkdir -p "$tmp/src/ask-bridge/node_modules"
+: >"$tmp/src/ask-bridge/fixture.js"
+: >"$tmp/src/ask-bridge/package.json"
 printf '0123456789abcdef0123456789abcdef01234567\n' >"$tmp/src/build-commit"
 : >"$tmp/src/base.bundle"
 for binary in gooarchy gooarchy-look gooarchy-lock gooarchy-software gooarchy-source; do
@@ -119,11 +132,11 @@ case ${1:-} in
     case $package in
       wayfire) version=0.12.0-1 ;;
       scottland)
-        printf 'Name : scottland\nVersion : 0.4.15-1\nPackager : Unknown Packager\nDepends On : wayfire\n'
+        printf 'Name : scottland\nVersion : 0.4.16-1\nPackager : Unknown Packager\nDepends On : wayfire\n'
         exit 0
         ;;
       scottland-sunlight)
-        printf 'Name : scottland-sunlight\nVersion : 0.4.15-1\n'
+        printf 'Name : scottland-sunlight\nVersion : 0.4.16-1\n'
         exit 0
         ;;
       cua-driver) version=0.1.0-1 ;;
@@ -226,7 +239,7 @@ grep -Fq "Warning: the installer checkout's Git commit is unreadable; treating i
   "$GOOARCHY_STATE/reports.log"
 grep -Fqx 'GOOARCHY_CHECKOUT_COMMIT=unknown' "$GOOARCHY_STATE/repository-plan.sh"
 grep -Fqx 'GOOARCHY_BUILD_LOCAL_GOOARCHY=1' "$GOOARCHY_STATE/repository-plan.sh"
-grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.15-1' \
+grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.16-1' \
   "$GOOARCHY_STATE/repository-plan.sh"
 
 bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/gooarchy.sh"' \
