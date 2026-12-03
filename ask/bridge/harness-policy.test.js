@@ -27,6 +27,9 @@ test("Claude uses a separately installed adapter and honors explicit argv", () =
       ...env, ASK_CLAUDE_ACP_COMMAND: JSON.stringify([adapter, "--flag"]),
       ASK_ACP_COMMAND: '["unused"]',
     }), [adapter, "--flag"]);
+    assert.deepEqual(resolveAdapter("claude", "/", {
+      ...env, ASK_ACP_COMMAND: JSON.stringify([adapter, "--generic"]),
+    }), [adapter, "--generic"]);
     assert.throws(() => resolveAdapter("codex", bin, env), /Reinstall the Gooarchy package/);
   } finally { rmSync(bin, { recursive: true }); }
 });
@@ -61,16 +64,21 @@ test("private executable lookup preserves explicitly selected system overrides",
 test("Ask provider launches keep their state separate from the parent process", () => {
   const home = mkdtempSync(join(tmpdir(), "ask-provider-state-"));
   try {
-    const env = { HOME: home, XDG_STATE_HOME: join(home, "state"), PATH: "/usr/bin",
-      CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude") };
+    const env = { HOME: home, XDG_STATE_HOME: join(home, "state"), PATH: "/usr/bin" };
     const codex = providerEnvironment("codex", env);
     const claude = providerEnvironment("claude", env);
     assert.equal(codex.CODEX_HOME, join(home, "state", "gooarchy", "ask", "providers", "codex"));
     assert.equal(claude.CLAUDE_CONFIG_DIR, join(home, "state", "gooarchy", "ask", "providers", "claude"));
     assert.equal(codex.PATH, env.PATH);
     assert.equal(claude.PATH, env.PATH);
-    assert.equal(env.CODEX_HOME, join(home, ".codex"));
-    assert.equal(env.CLAUDE_CONFIG_DIR, join(home, ".claude"));
+    assert.equal(env.CODEX_HOME, undefined);
+    assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(providerEnvironment("codex", codex).CODEX_HOME, codex.CODEX_HOME);
+    assert.equal(providerEnvironment("claude", claude).CLAUDE_CONFIG_DIR, claude.CLAUDE_CONFIG_DIR);
+    assert.throws(() => providerEnvironment("codex", { ...env, CODEX_HOME: join(home, ".codex") }),
+      /CODEX_HOME points to another profile/);
+    assert.throws(() => providerEnvironment("claude", { ...env, CLAUDE_CONFIG_DIR: join(home, ".claude") }),
+      /CLAUDE_CONFIG_DIR points to another profile/);
   } finally { rmSync(home, { recursive: true }); }
 });
 

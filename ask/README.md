@@ -44,6 +44,8 @@ CLAUDE_CONFIG_DIR="$state/claude" DISABLE_UPDATES=1 "$runtime/bin/claude" auth l
 ```
 
 These logins are separate from any login you already use in a terminal.
+If Ask reports that `CODEX_HOME` or `CLAUDE_CONFIG_DIR` points to another
+profile, remove that variable from the Ask launch environment before retrying.
 For custom installations, set `CODEX_PATH` or
 `CLAUDE_CODE_EXECUTABLE` to the harness executable and
 `ASK_CODEX_ACP_COMMAND` or `ASK_CLAUDE_ACP_COMMAND` to the adapter command as

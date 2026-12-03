@@ -1,5 +1,5 @@
 import { accessSync, mkdirSync, statSync, constants } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export function resolveHarness(env = process.env) {
   const agent = String(env.ASK_AGENT || "").trim();
@@ -36,14 +36,22 @@ function runtimeRecovery(name, command) {
 }
 
 export function providerEnvironment(agent, env = process.env) {
+  agent = resolveHarness({ ASK_AGENT: agent });
   const stateHome = env.XDG_STATE_HOME || (env.HOME && join(env.HOME, ".local", "state"));
   if (!stateHome) throw new Error("Gooarchy Ask needs HOME or XDG_STATE_HOME for its provider state.");
-  const state = join(stateHome, "gooarchy", "ask", "providers", agent);
-  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const state = resolve(stateHome, "gooarchy", "ask", "providers", agent);
+  const key = agent === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  if (env[key] && resolve(env[key]) !== state)
+    throw new Error(`${key} points to another profile. Unset it in the Gooarchy Ask launch environment to use Ask's private login.`);
+  try {
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw new Error(`Gooarchy Ask could not prepare its private provider state: ${error.message}`, { cause: error });
+  }
   // Login and ACP use the same store without sharing the terminal's provider state.
   return agent === "codex"
-    ? { ...env, CODEX_HOME: state }
-    : { ...env, CLAUDE_CONFIG_DIR: state, DISABLE_UPDATES: "1" };
+    ? { ...env, [key]: state }
+    : { ...env, [key]: state, DISABLE_UPDATES: "1" };
 }
 
 export function resolveExecutable(agent, env = process.env) {
