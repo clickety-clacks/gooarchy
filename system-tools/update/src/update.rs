@@ -1,7 +1,7 @@
 use common::Failure;
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
@@ -9,8 +9,8 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 const MINIMUM_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const PACMAN_LOG: &str = "/var/log/pacman.log";
 
-pub fn run_locked(headless: bool) -> ExitCode {
-    match lock_and_run(headless) {
+pub fn run_locked() -> ExitCode {
+    match lock_and_run() {
         Ok(status) => exit_status(status),
         Err(error) => fail(error),
     }
@@ -24,13 +24,31 @@ pub fn run_inhibited() -> ExitCode {
 }
 
 pub fn run_headless() -> ExitCode {
-    let inhibitor = match acquire_headless_inhibitor() {
-        Ok(inhibitor) => inhibitor,
-        Err(error) => return fail(error),
-    };
-    let _inhibitor = inhibitor;
-    run_update(&mut io::empty(), &mut io::stdout().lock(), true)
-        .map_or_else(fail, |_| ExitCode::SUCCESS)
+    let result = (|| {
+        let _lock = acquire_headless_lock()?;
+        let _inhibitor = acquire_headless_inhibitor()?;
+        run_update(&mut io::empty(), &mut io::stdout().lock(), true)
+    })();
+    result.map_or_else(fail, |_| ExitCode::SUCCESS)
+}
+
+fn acquire_headless_lock() -> Result<File, Failure> {
+    // File::try_lock uses flock on Linux, so this contends with the desktop updater.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path()?)
+        .map_err(|error| Failure::new(format!("cannot open the update lock: {error}")))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => {
+            Err(Failure::new("another Gooarchy update is already running"))
+        }
+        Err(TryLockError::Error(error)) => Err(Failure::new(format!(
+            "cannot acquire the update lock: {error}"
+        ))),
+    }
 }
 
 // Only the fixed pipe reader is elevated. The updater and all user-owned
@@ -243,7 +261,7 @@ pub fn run_update(
     Ok(())
 }
 
-fn lock_and_run(headless: bool) -> Result<ExitStatus, Failure> {
+fn lock_and_run() -> Result<ExitStatus, Failure> {
     let executable = env::current_exe()
         .map_err(|error| Failure::new(format!("cannot locate gooarchy-update: {error}")))?;
     let lock = lock_path()?;
@@ -251,11 +269,7 @@ fn lock_and_run(headless: bool) -> Result<ExitStatus, Failure> {
         .args(["--nonblock", "--conflict-exit-code", "75"])
         .arg(lock)
         .arg(executable)
-        .arg(if headless {
-            "--locked-headless"
-        } else {
-            "--locked"
-        })
+        .arg("--locked")
         .status()
         .map_err(|error| Failure::new(format!("cannot start the update lock: {error}")))
 }

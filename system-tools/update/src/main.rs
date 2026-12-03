@@ -23,8 +23,8 @@ fn main() -> ExitCode {
         Err(_) => return fail(Failure::with_code(2, "arguments must be UTF-8")),
     };
     match args.as_slice() {
-        [] => update::run_locked(false),
-        [mode, consent] if mode == "--headless" && consent == "--yes" => update::run_locked(true),
+        [] => update::run_locked(),
+        [mode, consent] if mode == "--headless" && consent == "--yes" => update::run_headless(),
         [command] if command == "--help" || command == "-h" => {
             print!(
                 "Usage: gooarchy update [--headless --yes]\n\
@@ -34,7 +34,6 @@ Updates Arch packages, installed AUR/git packages and Gooarchy itself.\n"
         }
         [command] if command == "pacman-guard" => update::pacman_guard(),
         [command] if command == "--locked" => update::run_inhibited(),
-        [command] if command == "--locked-headless" => update::run_headless(),
         [command] if command == "--inhibited" => {
             let result =
                 update::run_update(&mut io::stdin().lock(), &mut io::stdout().lock(), false);
