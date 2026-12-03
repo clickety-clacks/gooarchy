@@ -248,10 +248,11 @@ if [[ $GOOARCHY_SCOTTLAND_SOURCE_KIND == tag &&
   ( $scottland_ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ||
     $scottland_ref == v0.4.1-rc1 || $scottland_ref == v0.4.3-rc1 ||
     $scottland_ref == v0.4.4-rc1 || $scottland_ref == v0.4.13-rc2 ||
-    $scottland_ref == v0.4.14-rc1 || $scottland_ref == v0.4.15-rc1 || $scottland_ref == v0.4.16-rc1 ) ]]; then
+    $scottland_ref == v0.4.14-rc1 || $scottland_ref == v0.4.15-rc1 || $scottland_ref == v0.4.16-rc1 ||
+    $scottland_ref == v0.4.18-rc1 ) ]]; then
   scottland_source_label="Scottland tag:$scottland_ref"
 else
-  die "Gooarchy main publication requires a final Scottland version tag or an approved v0.4.1-rc1, v0.4.3-rc1, v0.4.4-rc1, v0.4.13-rc2, v0.4.14-rc1, v0.4.15-rc1, or v0.4.16-rc1 pin."
+  die "Gooarchy main publication requires a final Scottland version tag or an approved v0.4.1-rc1, v0.4.3-rc1, v0.4.4-rc1, v0.4.13-rc2, v0.4.14-rc1, v0.4.15-rc1, v0.4.16-rc1, or v0.4.18-rc1 pin."
 fi
 if [[ ${recipe_for[gooarchy-flavorings]+present} &&
   ${recipe_for[gooarchy-flavorings]} != @scottland &&
@@ -346,11 +347,11 @@ build_scottland() {
   [[ -n $upstream_version ]] || die "Scottland's pinned PKGBUILD has no pkgver."
   revision_count=$(git -C "$source_dir" rev-list --count HEAD)
   scottland_package_version="$upstream_version.r$revision_count.g${scottland_source_revision:0:7}.wf$wayfire_version"
-  sed -i -e "s/^pkgver=.*/pkgver=$scottland_package_version/" \
-    -e "s/^  depends=('wayfire' /  depends=('wayfire=$wayfire_version' /" "$build_dir/PKGBUILD"
-  grep -q "^pkgver=$scottland_package_version$" "$build_dir/PKGBUILD" &&
-    grep -Fq "depends=('wayfire=$wayfire_version'" "$build_dir/PKGBUILD" ||
+  bash "$script_dir/pin-scottland-wayfire.sh" "$build_dir/PKGBUILD" "$wayfire_version" ||
     die "Scottland's PKGBUILD changed shape; refusing to build without the exact Wayfire dependency."
+  sed -i "s/^pkgver=.*/pkgver=$scottland_package_version/" "$build_dir/PKGBUILD"
+  grep -q "^pkgver=$scottland_package_version$" "$build_dir/PKGBUILD" ||
+    die "could not set Scottland's source-build package version."
   (
     cd -- "$build_dir"
     PACKAGER=Gooarchy "$script_dir/build-recipe.sh" --noconfirm --needed --force --cleanbuild
