@@ -23,13 +23,13 @@ function executablePath(executable, path) {
   return "";
 }
 
-function runtimeDirectory(env) {
+export function providerRuntimeDirectory(env = process.env) {
   const dataHome = env.XDG_DATA_HOME || (env.HOME && join(env.HOME, ".local", "share"));
   return dataHome ? resolve(dataHome, "gooarchy", "ask", "runtime") : "";
 }
 
 function runtimeExecutable(name, env) {
-  const directory = runtimeDirectory(env);
+  const directory = providerRuntimeDirectory(env);
   return directory ? executablePath(join(directory, "bin", name), "") : "";
 }
 
@@ -43,7 +43,7 @@ export function providerInstallPlan(agent, env = process.env) {
   agent = resolveHarness({ ASK_AGENT: agent });
   const { missing } = providerReadiness(agent, env);
   if (!missing.length) return null;
-  const prefix = runtimeDirectory(env);
+  const prefix = providerRuntimeDirectory(env);
   if (!prefix) throw new Error("Gooarchy Ask needs HOME or XDG_DATA_HOME for its provider runtime.");
   const npm = fileURLToPath(new URL("./node_modules/npm/bin/npm-cli.js", import.meta.url));
   const packages = [];
