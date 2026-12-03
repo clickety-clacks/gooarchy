@@ -205,6 +205,10 @@ if ! repository_scottland_is_imported_core 0.4.14-1 'Unknown Packager' 1 0; then
   echo "the exact v0.4.14-1 public core was not recognized" >&2
   exit 1
 fi
+if ! repository_scottland_is_imported_core 0.4.15-1 'Unknown Packager' 1 0; then
+  echo "the exact v0.4.15-1 public core was not recognized" >&2
+  exit 1
+fi
 if repository_scottland_is_imported_core 0.4.4-1 'Unknown Packager' 0 0; then
   echo "missing metadata was accepted for the v0.4.4-1 imported core" >&2
   exit 1
@@ -215,6 +219,10 @@ if repository_scottland_is_imported_core 0.4.13-2 'Scottland Release <release@ex
 fi
 if repository_scottland_is_imported_core 0.4.14-1 'Unknown Packager' 0 0; then
   echo "missing metadata was accepted for the v0.4.14-1 imported core" >&2
+  exit 1
+fi
+if repository_scottland_is_imported_core 0.4.15-1 'Unknown Packager' 0 0; then
+  echo "missing metadata was accepted for the v0.4.15-1 imported core" >&2
   exit 1
 fi
 if repository_scottland_is_imported_core 0.4.4-1 Gooarchy 1 0; then
@@ -229,6 +237,10 @@ if repository_scottland_is_imported_core 0.4.14-1 'Scottland Release <release@ex
   echo "a non-upstream packager was accepted as the v0.4.14-1 imported core" >&2
   exit 1
 fi
+if repository_scottland_is_imported_core 0.4.15-1 'Scottland Release <release@example.invalid>' 1 0; then
+  echo "a non-upstream packager was accepted as the v0.4.15-1 imported core" >&2
+  exit 1
+fi
 if repository_scottland_is_imported_core 0.4.4-1 'Unknown Packager' 1 1; then
   echo "a local Scottland override was recognized as the imported v0.4.4-1 core" >&2
   exit 1
@@ -239,6 +251,10 @@ if repository_scottland_is_imported_core 0.4.13-2 'Scottland Release <release@ex
 fi
 if repository_scottland_is_imported_core 0.4.14-1 'Unknown Packager' 1 1; then
   echo "a local Scottland override was recognized as the imported v0.4.14-1 core" >&2
+  exit 1
+fi
+if repository_scottland_is_imported_core 0.4.15-1 'Unknown Packager' 1 1; then
+  echo "a local Scottland override was recognized as the imported v0.4.15-1 core" >&2
   exit 1
 fi
 if repository_scottland_is_imported_core 0.4.1-1 'Unknown Packager' 1 1; then
@@ -283,6 +299,10 @@ if ! repository_scottland_wayfire_import_exception 0.4.13-2 'Scottland Release <
 fi
 if ! repository_scottland_wayfire_import_exception 0.4.14-1 'Unknown Packager' wayfire 1 0; then
   echo "the exact v0.4.14-1 core's public unversioned Wayfire dependency was not exempted" >&2
+  exit 1
+fi
+if ! repository_scottland_wayfire_import_exception 0.4.15-1 'Unknown Packager' wayfire 1 0; then
+  echo "the exact v0.4.15-1 core's public unversioned Wayfire dependency was not exempted" >&2
   exit 1
 fi
 if repository_scottland_wayfire_import_exception 0.4.1-1 'Unknown Packager' "" 1 0; then
@@ -333,6 +353,10 @@ if repository_scottland_wayfire_import_exception 0.4.14-1 'Unknown Packager' "" 
   echo "missing dependency metadata was accepted for the v0.4.14-1 core" >&2
   exit 1
 fi
+if repository_scottland_wayfire_import_exception 0.4.15-1 'Unknown Packager' "" 1 0; then
+  echo "missing dependency metadata was accepted for the v0.4.15-1 core" >&2
+  exit 1
+fi
 if repository_scottland_wayfire_import_exception 0.4.4-1 'Unknown Packager' wayfire=0.11.0 1 0; then
   echo "the v0.4.4-1 import exception accepted a versioned dependency" >&2
   exit 1
@@ -345,6 +369,10 @@ if repository_scottland_wayfire_import_exception 0.4.14-1 'Unknown Packager' way
   echo "the v0.4.14-1 import exception accepted a versioned dependency" >&2
   exit 1
 fi
+if repository_scottland_wayfire_import_exception 0.4.15-1 'Unknown Packager' wayfire=0.11.0 1 0; then
+  echo "the v0.4.15-1 import exception accepted a versioned dependency" >&2
+  exit 1
+fi
 if repository_scottland_wayfire_import_exception 0.4.4-1 'Unknown Packager' wayfire 1 1; then
   echo "the v0.4.4-1 import exception accepted a local override" >&2
   exit 1
@@ -355,6 +383,10 @@ if repository_scottland_wayfire_import_exception 0.4.13-2 'Scottland Release <re
 fi
 if repository_scottland_wayfire_import_exception 0.4.14-1 'Unknown Packager' wayfire 1 1; then
   echo "the v0.4.14-1 import exception accepted a local override" >&2
+  exit 1
+fi
+if repository_scottland_wayfire_import_exception 0.4.15-1 'Unknown Packager' wayfire 1 1; then
+  echo "the v0.4.15-1 import exception accepted a local override" >&2
   exit 1
 fi
 if ! repository_scottland_wayfire_import_exception 0.3.5-1 'Unknown Packager' "" 1 0; then
@@ -458,6 +490,11 @@ expect_wayfire_status 2 0.4.14-1 'Unknown Packager' wayfire 1 0.11.0 1
 expect_wayfire_status 2 0.4.14-1 'Unknown Packager' "" 1 0.11.0 0
 expect_wayfire_status 2 0.4.14-1 Gooarchy wayfire 1 0.11.0 0
 expect_wayfire_status 2 0.4.14-2 'Unknown Packager' wayfire 1 0.11.0 0
+expect_wayfire_status 0 0.4.15-1 'Unknown Packager' wayfire 1 0.11.0 0
+expect_wayfire_status 2 0.4.15-1 'Unknown Packager' wayfire 1 0.11.0 1
+expect_wayfire_status 2 0.4.15-1 'Unknown Packager' "" 1 0.11.0 0
+expect_wayfire_status 2 0.4.15-1 Gooarchy wayfire 1 0.11.0 0
+expect_wayfire_status 2 0.4.15-2 'Unknown Packager' wayfire 1 0.11.0 0
 expect_wayfire_status 0 0.4.1-1 Gooarchy wayfire=0.11.0 1 0.11.0 0
 expect_wayfire_status 1 0.4.1-1 Gooarchy wayfire=0.11.0 1 0.10.0 0
 expect_wayfire_status 2 0.3.5-1 'Unknown Packager' wayfire 1 0.11.0 1

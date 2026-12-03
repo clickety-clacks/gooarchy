@@ -78,43 +78,49 @@ class ScottlandPairTests(unittest.TestCase):
         adapter = next(item for item in manifest["packages"] if item["name"] == "scottland-omarchy")
         self.assertEqual(adapter["required_dependency"], "scottland=0.4.1-1")
 
-    def test_default_manifest_binds_the_v0_4_14_release_in_upstream_checksum_order(self) -> None:
+    def test_default_manifest_binds_the_v0_4_15_release_in_upstream_checksum_order(self) -> None:
         manifest = protocol.load_scottland_pair_manifest()
-        self.assertEqual(protocol.scottland_pair_manifest_path().name, "scottland-v0.4.14-rc1-input.json")
+        self.assertEqual(protocol.scottland_pair_manifest_path().name, "scottland-v0.4.15-rc1-input.json")
         self.assertEqual(manifest["source"]["repository"], "clickety-clacks/scottland")
-        self.assertEqual(manifest["source"]["tag"], "v0.4.14-rc1")
-        self.assertEqual(manifest["source"]["commit"], "bac66a511523848cd5a7ba2af0373899f450ddad")
-        self.assertEqual(manifest["source"]["tree"], "ce10808468a08851c930327bbc7e13d391140958")
+        self.assertEqual(manifest["source"]["tag"], "v0.4.15-rc1")
+        self.assertEqual(manifest["source"]["commit"], "afffffc8e19ff62d7ca66c828c242e33fea23314")
+        self.assertEqual(manifest["source"]["tree"], "2daf54fe45ab733f0da07a2cd2f3a2960fd8ff56")
         self.assertEqual(
             manifest["source"]["source_pkgbuild_sha256"],
-            "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
+            "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
         )
-        self.assertEqual(manifest["checksums"]["sha256"], "09c4f3164ea5c31f19915bb1942b0128b5597349249f53f5ba9a4deaeac1d127")
+        self.assertEqual(manifest["checksums"]["sha256"], "768ce4243b8b2357ab6365d39ccc570dcaa4460f12f54d1a0e411b35460c4dbd")
         self.assertEqual(
             [(item["filename"], item["sha256"]) for item in manifest["release_assets"]],
             [
-                ("scottland-0.4.14-1-x86_64.pkg.tar.zst", "81f72cc7aee71a0ec676d28b521cf2d851c708c7ce64ace2afa227a008937b77"),
-                ("scottland-omarchy-0.4.14-1-any.pkg.tar.zst", "f8eacc59384cd104f307803e0838a889ab3960299fe924818bba4fa5992852fe"),
-                ("scottland-sunlight-0.4.14-1-any.pkg.tar.zst", "876d63bb956150259e4f03e29fb05a9c756f8e4ef6b77606df4a74bc6bc4dca2"),
+                ("scottland-0.4.15-1-x86_64.pkg.tar.zst", "f5721c004ab23328552d49329b4baf4607341eb0b1f0c40186eefad83b46e8c6"),
+                ("scottland-omarchy-0.4.15-1-any.pkg.tar.zst", "e64b154e5f9a105a3adb201eae2998952869c1947014617acc40873d6cb424c0"),
+                ("scottland-sunlight-0.4.15-1-any.pkg.tar.zst", "3ebd2df822be487f8bdc878e27bfffe5ff3b0504e4b32573c998e51dde0a85f8"),
             ],
         )
         self.assertEqual(
             {item["name"]: item["sha256"] for item in manifest["packages"]},
             {
-                "scottland": "81f72cc7aee71a0ec676d28b521cf2d851c708c7ce64ace2afa227a008937b77",
-                "scottland-omarchy": "f8eacc59384cd104f307803e0838a889ab3960299fe924818bba4fa5992852fe",
-                "scottland-sunlight": "876d63bb956150259e4f03e29fb05a9c756f8e4ef6b77606df4a74bc6bc4dca2",
+                "scottland": "f5721c004ab23328552d49329b4baf4607341eb0b1f0c40186eefad83b46e8c6",
+                "scottland-omarchy": "e64b154e5f9a105a3adb201eae2998952869c1947014617acc40873d6cb424c0",
+                "scottland-sunlight": "3ebd2df822be487f8bdc878e27bfffe5ff3b0504e4b32573c998e51dde0a85f8",
             },
         )
-        self.assertEqual({item["version"] for item in manifest["packages"]}, {"0.4.14-1"})
+        self.assertEqual({item["version"] for item in manifest["packages"]}, {"0.4.15-1"})
         for package in manifest["packages"]:
             self.assertEqual(package["packager"], "Unknown Packager")
             self.assertEqual(package["pkgbuild_sha256"], manifest["source"]["source_pkgbuild_sha256"])
             self.assertEqual(package["wayfire_build"], "0.11.0-1")
         sunlight = next(item for item in manifest["packages"] if item["name"] == "scottland-sunlight")
         adapter = next(item for item in manifest["packages"] if item["name"] == "scottland-omarchy")
-        self.assertEqual(sunlight["required_dependency"], "scottland=0.4.14-1")
-        self.assertEqual(adapter["required_dependency"], "scottland=0.4.14-1")
+        self.assertEqual(sunlight["required_dependency"], "scottland=0.4.15-1")
+        self.assertEqual(adapter["required_dependency"], "scottland=0.4.15-1")
+
+    def test_previous_v0_4_14_manifest_remains_pinned(self) -> None:
+        historical = ROOT / "packaging/repository/scottland-v0.4.14-rc1-input.json"
+        manifest = protocol.load_scottland_pair_manifest(historical)
+        self.assertEqual(manifest["source"]["commit"], "bac66a511523848cd5a7ba2af0373899f450ddad")
+        self.assertEqual({item["version"] for item in manifest["packages"]}, {"0.4.14-1"})
 
     def test_previous_v0_4_13_manifest_remains_pinned(self) -> None:
         historical = ROOT / "packaging/repository/scottland-v0.4.13-rc2-input.json"
