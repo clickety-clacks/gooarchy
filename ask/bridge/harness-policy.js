@@ -22,35 +22,48 @@ function executablePath(executable, path) {
   return "";
 }
 
+function installedExecutable(name, env) {
+  return executablePath(name, env.PATH)
+    || (env.HOME ? executablePath(join(env.HOME, ".local", "bin", name), "") : "");
+}
+
 export function resolveExecutable(agent, env = process.env) {
-  const override = env[agent === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE"];
-  const path = executablePath(override || agent, env.PATH);
+  const key = agent === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE";
+  const override = env[key]?.trim();
+  const path = override ? executablePath(override, env.PATH) : installedExecutable(agent, env);
   if (path) return path;
 
   const name = agent === "codex" ? "Codex" : "Claude Code";
-  const reason = override ? "the configured executable is missing or not executable"
-    : "it is not on the system PATH";
-  throw new Error(`${name} could not be launched: ${reason}. Repair its installation or choose another harness in Settings (Ctrl+,).`);
+  if (override)
+    throw new Error(`${name} could not be launched: the configured executable in ${key} is missing or not executable. Correct or unset ${key}, then retry.`);
+  if (agent === "codex")
+    throw new Error("Codex is missing from PATH and ~/.local/bin. Install the Arch package with sudo pacman -S openai-codex, then retry.");
+  throw new Error("Claude Code is missing from PATH and ~/.local/bin. Install it from https://code.claude.com/docs/en/setup, then retry.");
 }
 
 export function resolveAdapter(agent, bridgeDirectory, env = process.env) {
   const specificKey = agent === "codex" ? "ASK_CODEX_ACP_COMMAND" : "ASK_CLAUDE_ACP_COMMAND";
   const key = env[specificKey]?.trim() ? specificKey : "ASK_ACP_COMMAND";
   const raw = env[key]?.trim();
-  if (!raw && agent === "codex") return [join(bridgeDirectory, "node_modules", ".bin", "codex-acp")];
-
-  let command = ["claude-agent-acp"];
-  if (raw) {
-    try { command = JSON.parse(raw); }
-    catch { throw new Error(`${key} must be a JSON array of arguments.`); }
-    if (!Array.isArray(command) || !command.length
-        || command.some(argument => typeof argument !== "string" || !argument.trim()))
-      throw new Error(`${key} must be a non-empty JSON array of non-empty strings.`);
+  if (!raw && agent === "codex") {
+    const path = executablePath(join(bridgeDirectory, "node_modules", ".bin", "codex-acp"), "");
+    if (path) return [path];
+    throw new Error("The packaged Codex ACP adapter is missing or not executable. Reinstall the Gooarchy package, then retry.");
   }
+  if (!raw) {
+    const path = installedExecutable("claude-agent-acp", env);
+    if (path) return [path];
+    throw new Error('Claude ACP adapter is missing. Install npm with sudo pacman -S npm if needed, then run npm install --prefix "$HOME/.local" -g @agentclientprotocol/claude-agent-acp and retry.');
+  }
+
+  let command;
+  try { command = JSON.parse(raw); }
+  catch { throw new Error(`${key} must be a JSON array of arguments.`); }
+  if (!Array.isArray(command) || !command.length
+      || command.some(argument => typeof argument !== "string" || !argument.trim()))
+    throw new Error(`${key} must be a non-empty JSON array of non-empty strings.`);
 
   const executable = executablePath(command[0], env.PATH);
   if (executable) return [executable, ...command.slice(1)];
-  if (agent === "claude")
-    throw new Error("Claude's ACP adapter is missing. Install claude-agent-acp on PATH or set ASK_CLAUDE_ACP_COMMAND to its command as a JSON array.");
-  throw new Error(`Could not launch the ACP adapter configured by ${key}: ${command[0]} is missing or not executable.`);
+  throw new Error(`The ACP adapter configured by ${key} (${command[0]}) is missing or not executable. Correct or unset ${key}, then retry.`);
 }

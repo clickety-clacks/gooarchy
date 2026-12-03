@@ -23,6 +23,7 @@ FloatingWindow {
   property var advertisedModels: []
   property string catalogAgent: ""
   property string catalogStatus: ""
+  property string catalogError: ""
   readonly property string defaultModelLabel: "System harness settings"
   readonly property var modelChoices: [{ label: defaultModelLabel, value: "" }].concat(advertisedModels)
   signal reasoningApplied(string harness, string reasoningEffort)
@@ -118,6 +119,7 @@ FloatingWindow {
     if (!visible) return
     advertisedModels = []
     catalogStatus = agent ? "loading" : ""
+    catalogError = ""
     syncModelIndex()
     if (!agent || modelCatalog.running) return
     catalogAgent = agent
@@ -139,6 +141,11 @@ FloatingWindow {
         if (!root.visible || root.catalogAgent !== root.agent) return
         try {
           var event = JSON.parse(line)
+          if (event.type === "fatal" && typeof event.message === "string") {
+            root.catalogError = event.message
+            root.catalogStatus = "failed"
+            return
+          }
           if (event.type !== "model_catalog" || !Array.isArray(event.models)) return
           root.advertisedModels = event.models
           root.catalogStatus = event.models.length ? "ready" : "empty"
@@ -268,7 +275,7 @@ FloatingWindow {
         Caption {
           visible: text !== ""
           text: root.catalogStatus === "loading" ? "Checking which models the harness offers…"
-            : root.catalogStatus === "failed" ? "Could not load models. Check that the harness and its adapter are installed and that you are signed in, then reopen Settings."
+            : root.catalogStatus === "failed" ? root.catalogError || "Could not load models. Check that the harness and its adapter are installed and that you are signed in, then reopen Settings."
             : root.catalogStatus === "empty" ? "The harness did not advertise model choices."
             : root.catalogStatus === "ready" && modelSelect.currentIndex === -1 ? "The saved model is no longer offered. Choose an available model or use the harness default."
             : ""

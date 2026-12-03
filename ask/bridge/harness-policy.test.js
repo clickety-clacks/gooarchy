@@ -25,24 +25,33 @@ test("Claude uses a separately installed adapter and honors explicit argv", () =
       ...env, ASK_CLAUDE_ACP_COMMAND: JSON.stringify([adapter, "--flag"]),
       ASK_ACP_COMMAND: '["unused"]',
     }), [adapter, "--flag"]);
-    assert.deepEqual(resolveAdapter("codex", "/example", env),
-      ["/example/node_modules/.bin/codex-acp"]);
+    assert.throws(() => resolveAdapter("codex", bin, env), /Reinstall the Gooarchy package/);
   } finally { rmSync(bin, { recursive: true }); }
 });
 
-test("PATH and executable overrides, without bundled fallback", () => {
+test("PATH, user-local installation and explicit overrides", () => {
   const bin = mkdtempSync(join(tmpdir(), "ask-path-"));
   try {
-    const env = { PATH: bin };
-    assert.throws(() => resolveExecutable("codex", env), /system PATH/);
+    const home = join(bin, "home");
+    const local = join(home, ".local", "bin");
+    const env = { PATH: bin, HOME: home };
+    assert.throws(() => resolveExecutable("codex", env), /pacman -S openai-codex/);
     mkdirSync(join(bin, "codex"));
-    assert.throws(() => resolveExecutable("codex", env), /system PATH/);
+    assert.throws(() => resolveExecutable("codex", env), /pacman -S openai-codex/);
     const executable = join(bin, "custom-harness");
     writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     assert.equal(resolveExecutable("codex", { ...env, CODEX_PATH: executable }), executable);
     assert.equal(resolveExecutable("codex", { ...env, CODEX_PATH: "custom-harness" }), executable);
     assert.equal(resolveExecutable("claude", { ...env, CLAUDE_CODE_EXECUTABLE: executable }), executable);
     assert.throws(() => resolveExecutable("codex", { ...env, CODEX_PATH: "/nonexistent/ask-test" }), /configured executable/);
+    mkdirSync(local, { recursive: true });
+    for (const name of ["claude", "claude-agent-acp"])
+      writeFileSync(join(local, name), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    assert.equal(resolveExecutable("claude", env), join(local, "claude"));
+    assert.deepEqual(resolveAdapter("claude", bin, env), [join(local, "claude-agent-acp")]);
+    assert.throws(() => resolveAdapter("claude", bin, {
+      ...env, ASK_CLAUDE_ACP_COMMAND: '["missing-adapter"]',
+    }), /Correct or unset ASK_CLAUDE_ACP_COMMAND/);
   } finally { rmSync(bin, { recursive: true }); }
 });
 

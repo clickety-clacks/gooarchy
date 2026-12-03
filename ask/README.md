@@ -13,10 +13,23 @@ If the adapter stops offering a saved model, Ask keeps the preference visible
 so you can replace it explicitly. The **Ask** and **YOLO** control switches
 permission modes for the current session and saves the choice for future sessions.
 
-Claude requires a separately installed `claude-agent-acp` on PATH. Set
-`ASK_CLAUDE_ACP_COMMAND` to a JSON array of arguments if the adapter lives
-elsewhere. Codex uses the packaged ACP adapter with the system Codex
-executable. `ASK_CODEX_ACP_COMMAND` can select another Codex adapter.
+Gooarchy installs the Arch `openai-codex` package and ships its ACP adapter.
+If either is missing, reinstall `openai-codex` or `gooarchy`, respectively.
+
+For Claude, [install Claude Code](https://code.claude.com/docs/en/setup) and
+install the [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
+as your own user:
+
+```sh
+sudo pacman -S --needed npm
+npm install --prefix "$HOME/.local" -g @agentclientprotocol/claude-agent-acp
+```
+
+Ask searches the launcher PATH first and then `~/.local/bin` for externally
+installed executables. For custom installations, set `CODEX_PATH` or
+`CLAUDE_CODE_EXECUTABLE` to the harness executable and
+`ASK_CODEX_ACP_COMMAND` or `ASK_CLAUDE_ACP_COMMAND` to the adapter command as
+a JSON array of arguments.
 
 Use **Ctrl+V** to paste text, image bytes or copied local image files. Image
 prompts require a harness whose ACP adapter advertises image support.
