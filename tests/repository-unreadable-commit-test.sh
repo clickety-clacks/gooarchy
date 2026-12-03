@@ -132,11 +132,11 @@ case ${1:-} in
     case $package in
       wayfire) version=0.12.0-1 ;;
       scottland)
-        printf 'Name : scottland\nVersion : 0.4.16-1\nPackager : Unknown Packager\nDepends On : wayfire\n'
+        printf 'Name : scottland\nVersion : 0.4.18.r1234.gc3674c8.wf0.12.0-1\nPackager : Gooarchy\nDepends On : wayfire=0.12.0\n'
         exit 0
         ;;
       scottland-sunlight)
-        printf 'Name : scottland-sunlight\nVersion : 0.4.16-1\n'
+        printf 'Name : scottland-sunlight\nVersion : %s\n' "${TEST_SUNLIGHT_VERSION:-0.4.18.r1234.gc3674c8.wf0.12.0-1}"
         exit 0
         ;;
       cua-driver) version=0.1.0-1 ;;
@@ -233,13 +233,20 @@ export TEST_SOURCE_MANIFEST=$tmp/scottland-source/Cargo.toml
 : >"$TEST_BUILD_CALLS"
 : >"$GOOARCHY_INSTALL_LOG_FILE"
 
+if TEST_SUNLIGHT_VERSION=0.4.18.r1234.gc3674c8.wf0.11.0-1 \
+  bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/repository.sh"' >"$tmp/mismatch.out" 2>&1; then
+  echo "Installer accepted a mismatched Scottland Sunlight split." >&2
+  exit 1
+fi
+grep -Fq 'requires a repository Sunlight package matching Core' "$tmp/mismatch.out"
+
 bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/repository.sh"' \
   >"$tmp/repository.out" 2>&1 || { cat "$tmp/repository.out" >&2; exit 1; }
 grep -Fq "Warning: the installer checkout's Git commit is unreadable; treating it as different from published source commit" \
   "$GOOARCHY_STATE/reports.log"
 grep -Fqx 'GOOARCHY_CHECKOUT_COMMIT=unknown' "$GOOARCHY_STATE/repository-plan.sh"
 grep -Fqx 'GOOARCHY_BUILD_LOCAL_GOOARCHY=1' "$GOOARCHY_STATE/repository-plan.sh"
-grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.16-1' \
+grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.gc3674c8.wf0.12.0-1' \
   "$GOOARCHY_STATE/repository-plan.sh"
 
 bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/gooarchy.sh"' \
