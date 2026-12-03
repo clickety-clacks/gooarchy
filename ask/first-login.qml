@@ -3,7 +3,7 @@
 //@ pragma CacheDir $BASE/gooarchy/agent-setup
 
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -20,6 +20,14 @@ ShellRoot {
   property string initialPermission: "ask"
   property string catalogHarness: ""
   property var advertisedModels: []
+
+  readonly property bool light: Application.styleHints.colorScheme === Qt.Light
+  readonly property color surfaceColor: light ? "#f7faf8" : AskPalette.menu.background
+  readonly property color textColor: light ? "#192721" : AskPalette.menu.text
+  readonly property color mutedColor: light ? "#4d625a" : "#a4b8af"
+  readonly property color borderColor: light ? "#687a72" : AskPalette.menu.border
+  readonly property color focusColor: light ? "#22674f" : AskPalette.accent
+  readonly property color selectionColor: light ? "#d2e8df" : "#38564c"
 
   readonly property var harnesses: [
     { label: "None", value: "none" },
@@ -41,6 +49,14 @@ ShellRoot {
     id: settings
     onResolved: function(result) {
       if (result.done) {
+        if (result.appliedHarness === "codex" || result.appliedHarness === "claude") {
+          var provider = result.appliedHarness === "codex" ? "Codex" : "Claude"
+          Quickshell.execDetached({
+            command: ["ghostty", "--title=" + provider + " sign-in", "--wait-after-command=true",
+              "-e", "/bin/sh", Quickshell.shellDir + "/harness-sign-in.sh", result.appliedHarness],
+            workingDirectory: Quickshell.env("HOME")
+          })
+        }
         Qt.quit()
         return
       }
@@ -117,15 +133,16 @@ ShellRoot {
     rightPadding: 14
     contentItem: Text {
       text: button.text
-      color: button.enabled ? AskPalette.menu.text : AskPalette.menu.border
+      color: button.enabled ? root.textColor : root.mutedColor
       font.pixelSize: Style.font.body
       horizontalAlignment: Text.AlignHCenter
       verticalAlignment: Text.AlignVCenter
     }
     background: Rectangle {
       radius: 6
-      color: button.down ? AskPalette.menu.border : AskPalette.menu.background
-      border.color: button.activeFocus ? AskPalette.accent : AskPalette.menu.border
+      color: button.down || button.hovered ? root.selectionColor : root.surfaceColor
+      border.color: button.visualFocus ? root.focusColor : root.borderColor
+      border.width: button.visualFocus ? 2 : 1
     }
   }
 
@@ -134,13 +151,9 @@ ShellRoot {
     implicitHeight: 36
     leftPadding: 10
     rightPadding: 32
-    palette.base: AskPalette.menu.background
-    palette.text: AskPalette.menu.text
-    palette.highlight: AskPalette.accent
-    palette.highlightedText: AskPalette.menu.background
     contentItem: Text {
       text: choice.displayText
-      color: AskPalette.menu.text
+      color: choice.enabled ? root.textColor : root.mutedColor
       font.pixelSize: Style.font.body
       verticalAlignment: Text.AlignVCenter
       elide: Text.ElideRight
@@ -149,12 +162,59 @@ ShellRoot {
       x: choice.width - width - 10
       y: (choice.height - height) / 2
       text: "▾"
-      color: AskPalette.menu.text
+      color: choice.enabled ? root.textColor : root.mutedColor
     }
     background: Rectangle {
       radius: 6
-      color: AskPalette.menu.background
-      border.color: choice.activeFocus ? AskPalette.accent : AskPalette.menu.border
+      color: choice.down || choice.hovered ? root.selectionColor : root.surfaceColor
+      border.color: choice.activeFocus ? root.focusColor : root.borderColor
+      border.width: choice.visualFocus ? 2 : 1
+    }
+    delegate: ItemDelegate {
+      id: option
+      required property int index
+      width: ListView.view.width
+      implicitHeight: 34
+      leftPadding: 10
+      rightPadding: 10
+      text: choice.textAt(index)
+      highlighted: choice.highlightedIndex === index
+      contentItem: Text {
+        text: option.text
+        color: root.textColor
+        font.pixelSize: Style.font.body
+        font.bold: choice.currentIndex === option.index
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+      }
+      background: Rectangle {
+        color: option.highlighted || option.hovered ? root.selectionColor : root.surfaceColor
+      }
+    }
+    popup: Popup {
+      y: choice.height
+      width: choice.width
+      padding: 1
+      topMargin: 8
+      bottomMargin: 8
+      height: Math.min(options.contentHeight + 2, choice.Window.height - topMargin - bottomMargin)
+      contentItem: ListView {
+        id: options
+        clip: true
+        model: choice.delegateModel
+        currentIndex: choice.highlightedIndex
+        ScrollIndicator.vertical: ScrollIndicator {
+          contentItem: Rectangle {
+            implicitWidth: 4
+            color: root.borderColor
+          }
+        }
+      }
+      background: Rectangle {
+        radius: 4
+        color: root.surfaceColor
+        border.color: root.focusColor
+      }
     }
   }
 
@@ -164,7 +224,7 @@ ShellRoot {
     implicitWidth: 520
     implicitHeight: 380
     minimumSize: Qt.size(450, 345)
-    color: AskPalette.menu.background
+    color: root.surfaceColor
     onClosed: Qt.quit()
 
     Dialog {
@@ -173,16 +233,39 @@ ShellRoot {
       anchors.centerIn: parent
       modal: true
       width: 380
-      palette.window: AskPalette.menu.background
-      palette.windowText: AskPalette.menu.text
-      palette.button: AskPalette.menu.background
-      palette.buttonText: AskPalette.menu.text
-      standardButtons: Dialog.Ok | Dialog.Cancel
+      padding: 16
+      spacing: 12
+      background: Rectangle {
+        radius: 6
+        color: root.surfaceColor
+        border.color: root.focusColor
+      }
+      header: Label {
+        text: fullAccess.title
+        padding: 16
+        bottomPadding: 0
+        color: root.textColor
+        font.pixelSize: Style.font.title
+      }
       contentItem: Label {
         text: "Gooarchy tools following this " + harnessChoice.currentText
           + " default can run tools without asking for approval."
+        color: root.textColor
         wrapMode: Text.Wrap
       }
+      footer: RowLayout {
+        Item { Layout.fillWidth: true }
+        SetupButton {
+          id: cancelAccess
+          text: "Cancel"
+          onClicked: fullAccess.reject()
+        }
+        SetupButton {
+          text: "Allow full access"
+          onClicked: fullAccess.accept()
+        }
+      }
+      onOpened: cancelAccess.forceActiveFocus()
       onAccepted: root.apply(true)
     }
 
@@ -194,22 +277,24 @@ ShellRoot {
       Label {
         text: !root.choosingDetails ? "Choose your default AI harness"
           : root.harness === "none" ? "AI defaults will stay off" : "Model and permissions"
-        color: AskPalette.menu.text
+        color: root.textColor
         font.pixelSize: Style.font.title
       }
       Label {
         Layout.fillWidth: true
-        color: AskPalette.menu.text
+        color: root.textColor
         wrapMode: Text.Wrap
-        text: root.choosingDetails
-          ? "These defaults apply across Gooarchy tools. Existing tool overrides stay in place."
-          : "Choose Codex or Claude for Gooarchy tools, or None to leave AI off by default."
+        text: !root.choosingDetails
+          ? "Choose Codex or Claude for Gooarchy tools, or None to leave AI off by default."
+          : root.harness === "none"
+            ? "Existing tool overrides stay in place."
+            : "Existing tool overrides stay in place. Sign-in opens in a terminal if needed."
       }
       Label {
         Layout.fillWidth: true
         visible: text !== ""
         wrapMode: Text.Wrap
-        color: AskPalette.menu.text
+        color: root.textColor
         text: root.errorText || root.warningText
       }
       SetupChoice {
@@ -224,7 +309,7 @@ ShellRoot {
       }
       Label {
         text: "Model"
-        color: AskPalette.menu.text
+        color: root.textColor
         visible: root.choosingDetails && root.harness !== "none"
       }
       SetupChoice {
@@ -238,7 +323,7 @@ ShellRoot {
       }
       Label {
         text: "Permission"
-        color: AskPalette.menu.text
+        color: root.textColor
         visible: root.choosingDetails && root.harness !== "none"
       }
       SetupChoice {
@@ -267,7 +352,8 @@ ShellRoot {
           }
         }
         SetupButton {
-          text: root.choosingDetails ? "Save defaults" : "Next"
+          text: !root.choosingDetails ? "Next"
+            : root.harness === "none" ? "Save defaults" : "Save and sign in"
           enabled: root.canApply && !settings.awaitingResult
           onClicked: {
             if (!root.choosingDetails) root.chooseDetails()

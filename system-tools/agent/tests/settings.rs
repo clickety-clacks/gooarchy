@@ -229,8 +229,9 @@ fn first_login_preview_and_skip_keep_the_existing_settings_bytes() {
     assert_eq!(preview["permission"]["value"], "yolo");
     assert_eq!(profile.read("agent.json"), shared);
 
-    assert_eq!(profile.call(&["setup", "skip"])["done"], true);
-    assert_eq!(profile.call(&["setup", "show"])["done"], true);
+    let done = json!({"version": 1, "done": true});
+    assert_eq!(profile.call(&["setup", "skip"]), done);
+    assert_eq!(profile.call(&["setup", "show"]), done);
     profile.call(&["setup", "apply", "none", "native", "ask"]);
     assert_eq!(profile.read("agent.json"), shared);
     assert_eq!(profile.read("ask.json"), legacy);
@@ -264,8 +265,10 @@ fn first_login_commits_defaults_and_completion_together_after_explicit_consent()
         "codex",
     ]);
     assert_eq!(result["done"], true);
+    assert_eq!(result["appliedHarness"], "codex");
     let before = profile.read("agent.json");
-    profile.call(&["setup", "apply", "claude", "native", "ask"]);
+    let repeat = profile.call(&["setup", "apply", "claude", "native", "ask"]);
+    assert_eq!(repeat, json!({"version": 1, "done": true}));
     assert_eq!(profile.read("agent.json"), before);
     let saved = profile.call(&["show", "other-tool"]);
     assert_eq!(saved["model"]["value"], "model-id");
