@@ -190,8 +190,9 @@ directly through pacman on Omarchy.
 
 #### Flavorings in the package transaction
 
-The current release assets identify the Scottland core and adapter as `0.3.7-1` and Flavorings as
-`0.2.2-1`; the linked transaction uses version-neutral package names. Pacman resolves `agentd` and
+The [latest signed repository release](https://github.com/clickety-clacks/gooarchy/releases/latest)
+shows the current Scottland core, adapter and Flavorings package versions. The install transaction
+uses package names without version numbers. Pacman resolves `agentd` and
 `agentd-attention` through Flavorings' declared dependencies, so do not add them as explicit targets.
 Include Flavorings in the same transaction as Scottland, before adapter setup; there is no separate
 Flavorings install afterward.
