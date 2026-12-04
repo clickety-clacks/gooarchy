@@ -7,7 +7,7 @@ abort() { echo "Gooarchy can't install here: $*" >&2; exit 1; }
 command -v sudo >/dev/null || abort "sudo isn't installed (pacman -S sudo, and add this user to wheel)."
 command -v pacman >/dev/null || abort "pacman is missing."
 # Gooarchy starts clean on plain Arch. On Omarchy, Scottland has its own adapter instead.
-[[ ! -d /usr/share/omarchy ]] || abort "this is an Omarchy system; Scottland's Omarchy adapter is the way to run it there."
+[[ ! -d /usr/share/omarchy ]] || abort "this is an Omarchy system. Follow the Scottland install guide: https://github.com/clickety-clacks/scottland#install-and-upgrade-on-omarchy"
 
 # Files Gooarchy's packages own that a system might already have from someone's hand.
 for file in /etc/tmux.conf; do

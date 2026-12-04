@@ -9,6 +9,10 @@ screen's edges, and a window dropped on a side rail becomes a widget. Gooarchy i
 clean on plain Arch Linux. Nothing is borrowed to fill a gap: Gooarchy has no bar yet, so it has no
 bar. Everything missing is listed in [DEFICIT.md](DEFICIT.md), found by using the built system.
 
+**Already on Omarchy?** Use the [Scottland install guide](https://github.com/clickety-clacks/scottland#install-and-upgrade-on-omarchy)
+to add Scottland and its adapter to your existing desktop. The signed Scottland packages
+currently support x86_64.
+
 The Gooarchy package installs the [Gooarchy agent skill](agents/skills/gooarchy/SKILL.md). The
 Scottland package supplies its separate `scottland` skill. Gooarchy links both for the installing
 user and at later logins; it does not install the Scottland Omarchy-adapter skill.
