@@ -12,11 +12,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repository_omarchy_receipt_fixture import CORE_MODULE, SOURCE_REVISION, make_receipt
+
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = sorted({
     "gooarchy",
     "gooarchy-flavorings",
     "scottland",
+    "scottland-omarchy",
     "xdg-desktop-portal-wlr-gooarchy",
     "linux-gooarchy",
     "linux-gooarchy-headers",
@@ -46,6 +49,10 @@ def create_package(path: Path, name: str) -> None:
         item = tarfile.TarInfo(".PKGINFO")
         item.size = len(body)
         archive.addfile(item, io.BytesIO(body))
+        if name == "scottland":
+            core = tarfile.TarInfo("usr/lib/wayfire/libscottland.so")
+            core.size = len(CORE_MODULE)
+            archive.addfile(core, io.BytesIO(CORE_MODULE))
 
 
 def create_database(path: Path, records: list[tuple[str, str, str]]) -> None:
@@ -166,13 +173,18 @@ sys.stdout.write('404')
         repository.mkdir(parents=True)
         for name in ("sign.sh", "upload.sh", "repository-protocol.py", "read-db.py"):
             shutil.copy2(ROOT / "packaging/repository" / name, repository / name)
+        shutil.copy2(ROOT / "packaging/repository/release-api.py", repository / "release-api-real.py")
         (repository / "release-api.py").write_text("""#!/usr/bin/env python3
 import argparse, hashlib, json, os, shutil, sys
+from pathlib import Path
+if sys.argv[1] == 'check-omarchy-install':
+    os.execv(sys.executable, [sys.executable, str(Path(__file__).with_name('release-api-real.py')), *sys.argv[1:]])
 parser = argparse.ArgumentParser()
 sub = parser.add_subparsers(dest='command', required=True)
 publish = sub.add_parser('publish')
 for name in ('manifest', 'signatures', 'assets-dir', 'manifest-sha256', 'release-tag', 'source-commit', 'source-tree', 'signer-role', 'release-notes'):
     publish.add_argument('--' + name, required=True)
+publish.add_argument('--omarchy-install-evidence', required=True)
 args = parser.parse_args()
 token = sys.stdin.buffer.read().decode('ascii').strip()
 if token != 'synthetic-release-token': raise SystemExit('mock vault token mismatch')
@@ -236,7 +248,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
                 "filename": filename,
                 "sha256": digest(path),
                 "architecture": "any",
-                "source_revision": f"Gooarchy {self.commit}",
+                "source_revision": SOURCE_REVISION if name.startswith("scottland") else f"Gooarchy {self.commit}",
                 "origin_kind": "source-build",
             })
         database = payload / "gooarchy.db"
@@ -274,19 +286,31 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
             "--manifest-sha256", self.manifest_hash,
         ], env=env, check=False)
 
-    def upload(self, signed: Path, *, fail_upload: bool = False, omit_asset: bool = False) -> subprocess.CompletedProcess[str]:
+    def upload(
+        self, signed: Path, *, fail_upload: bool = False, omit_asset: bool = False,
+        evidence_mode: str = "valid",
+    ) -> subprocess.CompletedProcess[str]:
         env = self.base_env.copy()
         if fail_upload:
             env["GOOARCHY_TEST_FAIL_UPLOAD"] = "1"
         if omit_asset:
             env["GOOARCHY_TEST_OMIT_ASSET"] = "1"
         env["GOOARCHY_RELEASE_UPLOAD_TOKEN_REF"] = "op://test/vault/release/credential"
+        evidence_args = []
+        if evidence_mode != "missing":
+            evidence = self.root / "omarchy.json"
+            receipt = make_receipt(signed / "manifest.json", signed / "SIGNATURES.json")
+            if evidence_mode == "no-session":
+                receipt["routes"]["readme"]["result"] = "fail"
+            evidence.write_text(json.dumps(receipt), encoding="utf-8")
+            evidence_args = ["--omarchy-install-evidence", str(evidence)]
         return run([
             str(self.checkout / "packaging/repository/upload.sh"),
             "--uploader-role", "primary",
             "--signed-bundle", str(signed),
             "--release-notes", str(self.release_notes),
             "--manifest-sha256", self.manifest_hash,
+            *evidence_args,
         ], env=env, check=False)
 
     def latest(self) -> str:
@@ -328,6 +352,15 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
             filename = f"{package}-{VERSION}-any.pkg.tar.zst"
             expected.update({filename, f"{filename}.sig"})
         self.assertEqual(assets, expected)
+
+    def test_omarchy_evidence_is_required_before_uploader_creates_a_draft(self) -> None:
+        for mode, error in (("missing", "require exact signed-transfer"), ("no-session", "candidate Core running")):
+            with self.subTest(mode=mode):
+                result = self.upload(self.signed_primary, evidence_mode=mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(list(self.drafts.iterdir()), [])
+                self.assertEqual(list(self.releases.iterdir()), [])
 
     def test_upload_failures_never_advance_latest(self) -> None:
         failed_upload = self.upload(self.signed_primary, fail_upload=True)
