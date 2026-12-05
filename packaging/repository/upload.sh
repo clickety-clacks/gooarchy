@@ -16,11 +16,13 @@ usage() {
 Usage: packaging/repository/upload.sh --uploader-role primary \
        --signed-bundle <signed-transfer-directory> \
        --release-notes <approved-release-notes-file> \
-       --manifest-sha256 <64-hex-digits>
+       --manifest-sha256 <64-hex-digits> \
+       [--omarchy-install-evidence <vm-evidence.json>]
 
 Verifies the signed transfer, uploads a complete GitHub Release draft, reads
 every asset back byte-for-byte, forwards the supplied release notes unchanged,
 and makes it latest only as the final step.
+Changed Scottland archives require matching x86_64 Omarchy install evidence.
 Signing authority alone does not authorize this separate upload operation.
 USAGE
   exit 2
@@ -30,6 +32,7 @@ signed_bundle=
 release_notes_file=
 expected_manifest_sha256=
 uploader_role=
+evidence_args=()
 while (($#)); do
   case $1 in
     --signed-bundle)
@@ -45,6 +48,11 @@ while (($#)); do
     --manifest-sha256)
       (($# >= 2)) || usage
       expected_manifest_sha256=$2
+      shift 2
+      ;;
+    --omarchy-install-evidence)
+      (($# >= 2)) && [[ -n $2 ]] || usage
+      evidence_args=(--omarchy-install-evidence "$2")
       shift 2
       ;;
     --uploader-role)
@@ -214,6 +222,10 @@ assert_latest_unchanged() {
   [[ $actual == "$base_tag" ]] || die "the current latest release changed; leaving this draft unpublished."
 }
 assert_latest_unchanged
+python3 "$script_dir/release-api.py" check-omarchy-install \
+  --manifest "$manifest_file" --signatures "$snapshot/SIGNATURES.json" --assets-dir "$asset_dir" \
+  --manifest-sha256 "$expected_manifest_sha256" "${evidence_args[@]}" ||
+  die "Omarchy install evidence did not pass the release check."
 manifest_tag=${expected_manifest_sha256:0:12}
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
 nonce=${work_dir##*.}
@@ -229,5 +241,5 @@ op read "$upload_token_ref" | python3 "$script_dir/release-api.py" publish \
   --manifest "$manifest_file" --signatures "$snapshot/SIGNATURES.json" --assets-dir "$asset_dir" \
   --manifest-sha256 "$expected_manifest_sha256" --release-tag "$release_tag" \
   --source-commit "$source_commit" --source-tree "$source_tree" --signer-role "$signer_role" \
-  --release-notes "$release_notes_file" ||
+  --release-notes "$release_notes_file" "${evidence_args[@]}" ||
   die "release upload did not complete its exact-content and latest-release checks."
