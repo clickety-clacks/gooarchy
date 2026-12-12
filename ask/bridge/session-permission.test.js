@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
@@ -48,9 +51,10 @@ const adapter = `
 `;
 
 async function runSession(modes, harness = "codex") {
+  const home = mkdtempSync(join(tmpdir(), "ask-permission-"));
   const child = spawn(process.execPath, [bridge], {
     env: {
-      HOME: "/",
+      HOME: home,
       PATH: process.env.PATH,
       ASK_CWD: "/",
       ASK_AGENT: harness,
@@ -65,14 +69,18 @@ async function runSession(modes, harness = "codex") {
   const events = [];
   const exit = once(child, "exit");
   const output = createInterface({ input: child.stdout });
-  for await (const line of output) {
-    const event = JSON.parse(line);
-    events.push(event);
-    if (event.type === "ready") child.stdin.write('{"type":"prompt","text":"fixture"}\n');
-    if (event.type === "done" || event.type === "fatal" || event.type === "error") child.stdin.end('{"type":"close"}\n');
+  try {
+    for await (const line of output) {
+      const event = JSON.parse(line);
+      events.push(event);
+      if (event.type === "ready") child.stdin.write('{"type":"prompt","text":"fixture"}\n');
+      if (event.type === "done" || event.type === "fatal" || event.type === "error") child.stdin.end('{"type":"close"}\n');
+    }
+    await exit;
+    return events;
+  } finally {
+    rmSync(home, { recursive: true });
   }
-  await exit;
-  return events;
 }
 
 test("an adapter that cannot enforce Ask never becomes ready or receives a prompt", { timeout: 10000 }, async () => {

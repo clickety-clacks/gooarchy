@@ -11,6 +11,12 @@ QtObject {
     return Quickshell.shellDir + "/bridge/" + name
   }
 
+  function providerSetup(harness) {
+    var provider = harness === "codex" ? "Codex" : "Claude Code"
+    return ["ghostty", "--title=" + provider + " setup", "--wait-after-command=true",
+      "-e", "node", bridge("harness-sign-in.js"), harness]
+  }
+
   function agentBridge() {
     var raw = String(Quickshell.env("ASK_BRIDGE_COMMAND") || "").trim()
     var prefix = []

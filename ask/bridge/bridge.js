@@ -3,9 +3,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Readable, Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { dirname } from "node:path";
-import { resolveHarness, resolveExecutable, resolveAdapter } from "./harness-policy.js";
+import { resolveHarness, providerReadiness } from "./harness-policy.js";
 import { explainHarnessError, needsNewSession } from "./harness-errors.js";
 import { agentModeFor } from "./permission-mode.js";
 import {
@@ -14,7 +12,6 @@ import {
   ndJsonStream,
 } from "@agentclientprotocol/sdk";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const catalogOnly = process.argv[2] === "--model-catalog";
 function startupValue(resolve) {
   try { return resolve(); }
@@ -25,7 +22,12 @@ function startupValue(resolve) {
 }
 const agentName = startupValue(() => resolveHarness(catalogOnly
   ? { ASK_AGENT: process.argv[3] } : process.env));
-const agentCommand = startupValue(() => resolveAdapter(agentName, here));
+const runtime = startupValue(() => {
+  const readiness = providerReadiness(agentName);
+  if (readiness.missing.length) throw new Error(readiness.message);
+  return readiness;
+});
+const agentCommand = runtime.adapter;
 const cwd = process.env.ASK_CWD || process.env.HOME || process.cwd();
 let permissionMode = process.env.ASK_PERMISSION_MODE === "yolo" ? "yolo" : "permission";
 
@@ -114,17 +116,18 @@ async function applyRequestedModel(configOptions) {
   }
 }
 
-const childEnvironment = { ...process.env, HUGINN_INTERNAL: "1" };
+const childEnvironment = runtime.env;
+childEnvironment.HUGINN_INTERNAL = "1";
 // A settings lookup may use an existing authenticated harness, but must not
 // trigger codex-acp's optional automatic login during session setup.
 if (catalogOnly) delete childEnvironment.DEFAULT_AUTH_REQUEST;
-// ACP is the transport adapter; the installed system harness owns execution.
+// ACP is the transport adapter; the selected provider CLI owns execution.
 // Explicit deployment overrides retain precedence. Never silently use the
 // adapter's transitive harness dependency when the system install is absent.
 if (agentName === "codex")
-  childEnvironment.CODEX_PATH = startupValue(() => resolveExecutable(agentName));
+  childEnvironment.CODEX_PATH = runtime.executable;
 else
-  childEnvironment.CLAUDE_CODE_EXECUTABLE = startupValue(() => resolveExecutable(agentName));
+  childEnvironment.CLAUDE_CODE_EXECUTABLE = runtime.executable;
 const child = spawn(agentCommand[0], agentCommand.slice(1), {
   cwd,
   env: childEnvironment,
