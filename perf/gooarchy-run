@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Measure the real web-app launcher lifecycle in a scratch XDG data directory."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+JOURNEY = "webapp_launcher_lifecycle"
+ITERATIONS = 30
+MANAGED_LAUNCHERS = 16
+UNMANAGED_LAUNCHERS = 128
+APP_NAME = "Performance Calendar"
+APP_ID = "gooarchy-webapp-performance-calendar"
+APP_URL = "https://calendar.example.test/agenda"
+BUILD = (
+    "cargo", "build", "--locked", "--release",
+    "--package", "gooarchy", "--package", "gooarchy-software",
+)
+
+
+def run_journey(source, scratch, output):
+    target = scratch / "target"
+    build = subprocess.run(
+        [*BUILD, "--target-dir", target],
+        cwd=source / "system-tools",
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if build.returncode:
+        raise RuntimeError(
+            f"Locked Cargo release build exited {build.returncode}. "
+            "Check the Rust toolchain and access to the locked Scottland Git dependency."
+        )
+
+    home = scratch / "home"
+    data_home = home / "data"
+    applications = data_home / "applications"
+    applications.mkdir(parents=True)
+    command = [target / "release" / "gooarchy", "software", "webapp"]
+    env = {"HOME": str(home), "XDG_DATA_HOME": str(data_home), "LC_ALL": "C"}
+
+    def invoke(*args):
+        return subprocess.run(
+            [*command, *args],
+            cwd=home,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+
+    for index in range(UNMANAGED_LAUNCHERS):
+        (applications / f"fixture-{index}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Fixture {index}\nExec=true\n",
+            encoding="utf-8",
+        )
+    for index in range(MANAGED_LAUNCHERS):
+        if invoke("install", f"Fixture Web App {index}", APP_URL):
+            raise RuntimeError("Could not seed the managed launcher fixture.")
+
+    def launcher_contents():
+        return {path.name: path.read_bytes() for path in applications.iterdir()}
+
+    original_launchers = launcher_contents()
+    launcher = applications / f"{APP_ID}.desktop"
+    fixture = {
+        "journey": JOURNEY,
+        "iterations": ITERATIONS,
+        "existing_managed_launchers": MANAGED_LAUNCHERS,
+        "existing_unmanaged_launchers": UNMANAGED_LAUNCHERS,
+        "build_command": BUILD,
+        "clock": "perf_counter_ns",
+        "timing": (
+            "Wall time per CLI invocation, including process startup and exit. "
+            "Build, fixture setup and postconditions are outside timing."
+        ),
+    }
+    (output / "fixture.json").write_text(json.dumps(fixture, indent=2) + "\n", encoding="utf-8")
+    expected = {
+        f"Name={APP_NAME}",
+        "X-Gooarchy-WebApp=true",
+        f"X-Gooarchy-WebApp-Id={APP_ID}",
+        f"X-Gooarchy-WebApp-URL={APP_URL}",
+    }
+
+    with (
+        (output / "samples.tsv").open("w", encoding="utf-8") as samples,
+        (output / "observations.jsonl").open("w", encoding="utf-8") as observations,
+    ):
+        samples.write("journey\tmetric\tunit\tvalue\n")
+
+        def measure(iteration, operation, *args):
+            start = time.perf_counter_ns()
+            status = invoke(operation, *args)
+            elapsed_ns = time.perf_counter_ns() - start
+            observation = {
+                "iteration": iteration,
+                "operation": operation,
+                "elapsed_ns": elapsed_ns,
+                "exit_code": status,
+            }
+            observations.write(json.dumps(observation) + "\n")
+            if status:
+                raise RuntimeError(f"Launcher {operation} exited {status} on iteration {iteration}.")
+            return elapsed_ns
+
+        for iteration in range(1, ITERATIONS + 1):
+            install_ns = measure(iteration, "install", APP_NAME, APP_URL)
+            fields = set(launcher.read_text(encoding="utf-8").splitlines())
+            if not expected.issubset(fields) or not os.access(launcher, os.X_OK):
+                raise RuntimeError(f"Installed launcher is invalid on iteration {iteration}.")
+            samples.write(f"{JOURNEY}\tinstall_elapsed\tms\t{install_ns / 1_000_000:.6f}\n")
+
+            remove_ns = measure(iteration, "remove", APP_NAME)
+            if launcher.exists():
+                raise RuntimeError(f"Launcher still exists after removal on iteration {iteration}.")
+            samples.write(f"{JOURNEY}\tremove_elapsed\tms\t{remove_ns / 1_000_000:.6f}\n")
+
+    if launcher_contents() != original_launchers:
+        raise RuntimeError("The launcher lifecycle changed other fixture entries.")
+
+
+def main():
+    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
+        raise RuntimeError("usage: perf/gooarchy-run ABSOLUTE_ARTIFACT_DIRECTORY")
+    scratch = Path(os.environ.get("PERF_SCRATCH_DIR", ""))
+    if not scratch.is_absolute() or not scratch.is_dir():
+        raise RuntimeError("PERF_SCRATCH_DIR must name an existing absolute directory.")
+    source = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory(prefix="gooarchy-", dir=scratch) as owned_scratch:
+        run_journey(source, Path(owned_scratch), Path(sys.argv[1]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, UnicodeError) as error:
+        # OS and product errors can include absolute paths. Keep those out of adapter.log.
+        detail = error.strerror if isinstance(error, OSError) else str(error)
+        print(f"Gooarchy perf: {detail}", file=sys.stderr)
+        sys.exit(1)

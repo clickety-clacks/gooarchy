@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Ops performance adapter for the standalone Scottland Core headless session.
+set -euo pipefail
+
+if [[ $# != 1 || $1 != /* ]]; then
+  echo 'usage: scottland-run ABSOLUTE_ARTIFACT_DIRECTORY' >&2
+  exit 2
+fi
+if [[ ${SCOTTLAND_SOURCE:-} != /* || ! -x $SCOTTLAND_SOURCE/tests/headless.sh ]]; then
+  echo 'SCOTTLAND_SOURCE must name an absolute Scottland checkout' >&2
+  exit 2
+fi
+if [[ ${PERF_SCRATCH_DIR:-} != /* || ! -d $PERF_SCRATCH_DIR ]]; then
+  echo 'PERF_SCRATCH_DIR must name the runner scratch directory' >&2
+  exit 2
+fi
+
+out=$1
+source_dir=$(cd -- "$SCOTTLAND_SOURCE" && pwd -P)
+adapter=$(cd -- "$(dirname -- "$0")" && pwd -P)
+if ! mkdir -p -- "$out" 2>/dev/null || [[ ! -w $out ]]; then
+  echo 'Cannot create or write the Scottland artifact directory.' >&2
+  exit 2
+fi
+if ! logs=$(mktemp -d -- "$PERF_SCRATCH_DIR/scottland.XXXXXXXX" 2>/dev/null); then
+  echo 'Cannot create private Scottland scratch.' >&2
+  exit 2
+fi
+exec 3>&2 2>>"$logs/adapter-private.log"
+printf 'journey\tmetric\tunit\tvalue\n' >"$out/samples.tsv"
+: >"$out/scottland-observations.jsonl"
+headless=$source_dir/tests/headless.sh
+stage=build
+run=
+start_pid=
+session_active=0
+
+cleanup() {
+  status=$?
+  trap - EXIT
+  trap '' HUP INT TERM
+  if [[ -n $start_pid ]]; then
+    wait "$start_pid" || true
+  fi
+  if ((session_active)); then
+    if [[ -f $SCOTTLAND_HEADLESS_DIR/wayfire.log ]]; then
+      cp -- "$SCOTTLAND_HEADLESS_DIR/wayfire.log" "$logs/wayfire.log"
+    fi
+    if "$headless" stop >>"$logs/headless.log" 2>&1; then
+      session_active=0
+    else
+      echo 'Scottland headless teardown failed. Private session scratch was preserved.' >&3
+      status=1
+    fi
+  fi
+  if [[ -n $run ]]; then
+    if [[ -f $run/samples ]]; then
+      cat -- "$run/samples" >>"$out/samples.tsv"
+    fi
+    if [[ -f $run/events ]]; then
+      cat -- "$run/events" >>"$out/scottland-observations.jsonl"
+    fi
+    if ((!session_active)); then
+      rm -rf -- "$run"
+    fi
+  fi
+  if ((status)); then
+    printf 'Scottland adapter failed during %s.\n' "$stage" >&3
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Keep command diagnostics private. Build and compositor logs can contain local paths.
+TMPDIR="$logs" make -C "$source_dir" test-hooks >"$logs/build.log" 2>&1
+stage=frame-probe-build
+wlroots_cflags=$(pkg-config --cflags wlroots-0.20 2>>"$logs/build.log")
+# pkg-config returns a list of compiler flags.
+# shellcheck disable=SC2086
+cc -O2 -fPIC -shared $wlroots_cflags -o "$logs/frames.so" \
+  "$adapter/scottland-frames.c" -ldl >>"$logs/build.log" 2>&1
+
+unset SCOTTLAND_SESSION_DIR SCOTTLAND_TEST_HOOKS SCOTTLAND_TEST_PATH
+unset SCOTTLAND_TEST_GOO SCOTTLAND_TEST_GOO_GLES SCOTTLAND_SETTINGS_FALLBACKS_ONLY
+export SCOTTLAND_HEADLESS_ISOLATION=1 SCOTTLAND_TEST_OUTPUTS=1
+
+# headless.sh binds a private /tmp and requires its owned session under build/.
+# The runner's scratch still holds build and command logs outside that namespace.
+for trial in 1 2 3; do
+  stage=session-setup
+  run=$(mktemp -d -- "$source_dir/build/perf.XXXXXXXX")
+  mkdir -m 700 -- "$run/home" "$run/xdg"
+  cp -- "$adapter/scottland-observe.py" "$run/observe"
+  cp -- "$logs/frames.so" "$run/frames.so"
+  chmod +x -- "$run/observe"
+  export HOME=$run/home XDG_RUNTIME_DIR=$run/xdg
+  export SCOTTLAND_TEST_SCRATCH=$run SCOTTLAND_HEADLESS_DIR=$run/session
+  read -r SCOTTLAND_HEADLESS_OWNER </proc/sys/kernel/random/uuid
+  export SCOTTLAND_HEADLESS_OWNER SCOTTLAND_HEADLESS_OWNER_DIR=$run
+  export SCOTTLAND_TEST_WRAP=$run/observe SCOTTLAND_TEST_PRELOAD=$run/frames.so
+
+  stage=cold-readiness
+  session_active=1
+  "$headless" start >>"$logs/headless.log" 2>&1 &
+  start_pid=$!
+  "$run/observe" ready "$run" "$trial" >>"$logs/observe.log" 2>&1
+  wait "$start_pid"
+  start_pid=
+
+  stage=input-journeys
+  "$headless" run "$run/observe" interact "$run" "$trial" "$source_dir" \
+    >>"$logs/observe.log" 2>&1
+
+  stage=session-teardown
+  "$headless" stop >>"$logs/headless.log" 2>&1
+  session_active=0
+  cat -- "$run/samples" >>"$out/samples.tsv"
+  cat -- "$run/events" >>"$out/scottland-observations.jsonl"
+  rm -rf -- "$run"
+  run=
+  printf 'Completed Scottland headless software trial %s.\n' "$trial"
+done
