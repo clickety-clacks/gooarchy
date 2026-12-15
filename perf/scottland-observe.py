@@ -134,10 +134,9 @@ def cold_readiness(observations):
 
 
 class Desktop:
-    def __init__(self, peer, source, state):
+    def __init__(self, peer, source):
         self.peer = peer
         self.source = source
-        self.state = state
         self.clients = []
 
     def ipc(self, method, data=None):
@@ -159,13 +158,16 @@ class Desktop:
         return {view["id"]: view for view in self.ipc("scottland/layout-state")["views"]
                 if view["id"] in ids}
 
-    def launch(self, name):
-        # This is the ordinary GTK Wayland client used by Scottland's Gather test.
+    def launch(self, name, width, height):
+        # Request the scenario's dimensions at map time so a delayed initial configure
+        # cannot replace the intended size immediately before a measurement.
         self.clients.append(subprocess.Popen(
-            [sys.executable, self.source / "tests/windowing-key-recorder.py",
-             name, self.state / f"{name}.keys"], stdout=subprocess.DEVNULL))
-        return wait_until(lambda: next((v["id"] for v in self.views() if v["title"] == name), None),
-                          "fixture window mapping")
+            [sys.executable, self.source / "tests/sized-window-app.py",
+             name, str(width), str(height)], stdout=subprocess.DEVNULL))
+        return wait_until(lambda: next((v["id"] for v in self.views() if v["title"] == name
+                                       and v["geometry"]["width"] == width
+                                       and v["geometry"]["height"] == height), None),
+                          "fixture window mapping at requested size")
 
     def place(self, identifier, x, y, width, height):
         geometry = {"x": x, "y": y, "width": width, "height": height}
@@ -193,6 +195,7 @@ class Desktop:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        self.clients.clear()
 
 
 def signature(layout, ids):
@@ -239,6 +242,8 @@ def pair_scale(desktop, observations, pid, ids, hints):
     journey = "window_mode_pair_scale"
     before = signature(desktop.layout(ids), ids)
     widths = {v["id"]: v["geometry"]["width"] for v in desktop.views() if v["id"] in ids}
+    if sum(widths.values()) <= WIDTH:
+        raise RuntimeError("Pair fixture must span more than the output width to exercise scaling")
     target = WIDTH / sum(widths.values())
     hint = next(h["hint"] for h in hints["hints"] if h["window"] == ids[1])
     for letter in hint[:-1]:
@@ -326,7 +331,7 @@ def interact(observations, source):
     with socket.socket(socket.AF_UNIX) as peer:
         peer.settimeout(2)
         peer.connect(os.environ["WAYFIRE_SOCKET"])
-        desktop = Desktop(peer, source, observations.state)
+        desktop = Desktop(peer, source)
         try:
             desktop.ipc("wayfire/set-config-options", {
                 "output:HEADLESS-1/mode": f"{WIDTH}x{HEIGHT}@60000",
@@ -339,7 +344,8 @@ def interact(observations, source):
             wait_until(lambda: any(o["geometry"]["width"] == WIDTH and
                                    o["geometry"]["height"] == HEIGHT
                                    for o in desktop.ipc("window-rules/list-outputs")), "fixture output mode")
-            a, b = desktop.launch("PerfA"), desktop.launch("PerfB")
+            a = desktop.launch("PerfA", 1000, 600)
+            b = desktop.launch("PerfB", 900, 520)
             desktop.place(b, 650, 270, 900, 520)
             desktop.place(a, 100, 100, 1000, 600)
             desktop.focus(a)
@@ -353,7 +359,12 @@ def interact(observations, source):
             pair_scale(desktop, observations, pid, pair, hints)
             leave_window_mode(desktop)
 
-            c = desktop.launch("PerfC")
+            desktop.close()
+            wait_until(lambda: not any(v["id"] in pair for v in desktop.views()),
+                       "pair fixture window teardown")
+            a = desktop.launch("PerfGatherA", 300, 200)
+            b = desktop.launch("PerfGatherB", 300, 200)
+            c = desktop.launch("PerfGatherC", 300, 200)
             desktop.place(a, 74, 360, 300, 200)
             desktop.place(b, 1226, 360, 300, 200)
             desktop.place(c, 650, 360, 300, 200)
