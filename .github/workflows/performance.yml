@@ -76,6 +76,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker run --rm --init --privileged --network none \
             -e CARGO_HOME=/work/cargo-home \
+            -e CARGO_NET_OFFLINE=true \
             -e SCOTTLAND_SOURCE=/work/scottland \
             -e SCOTTLAND_HEADLESS_ISOLATION=1 \
             -v "$GITHUB_WORKSPACE:/work" gooarchy-perf \
