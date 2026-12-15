@@ -1,0 +1,133 @@
+name: Instrumented E2E performance
+
+on:
+  schedule:
+    - cron: '24 10 * * *'
+  workflow_dispatch:
+    inputs:
+      scottland_ref:
+        description: Scottland ref to measure
+        default: main
+        type: string
+      baseline_run_id:
+        description: Earlier performance workflow run ID for comparison
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: e2e-performance
+  cancel-in-progress: false
+
+jobs:
+  performance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gooarchy
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: clickety-clacks/scottland
+          ref: ${{ inputs.scottland_ref || 'main' }}
+          path: scottland
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: clickety-clacks/harklight-e2e
+          ref: 0e9ada627e36ae61f87f1078c03b28596ab17a6b
+          path: harness
+          persist-credentials: false
+
+      - name: Build Arch fixture environment
+        id: environment
+        working-directory: gooarchy
+        run: |
+          docker build --pull --build-arg RUNNER_UID="$(id -u)" \
+            --tag gooarchy-perf - < perf/Dockerfile
+
+      - name: Record measurement environment
+        if: steps.environment.outcome == 'success'
+        run: |
+          mkdir -p results
+          {
+            printf 'Hosted image: %s %s\n' "$ImageOS" "$ImageVersion"
+            docker image inspect gooarchy-perf --format 'Fixture image: {{.Id}}'
+            docker run --rm --network none gooarchy-perf \
+              pacman -Q mesa python rust wayfire wlroots0.20
+            lscpu | awk -F: '/^Model name:|^CPU\(s\):/ {print}'
+          } > results/environment.txt
+
+      - name: Fetch locked Scottland build dependencies
+        id: scottland_fetch
+        if: "!cancelled() && steps.environment.outcome == 'success'"
+        run: |
+          docker run --rm -e CARGO_HOME=/work/cargo-home \
+            -v "$GITHUB_WORKSPACE:/work" -w /work/scottland/core/tools gooarchy-perf \
+            cargo fetch --locked
+
+      - name: Measure Scottland desktop
+        if: "!cancelled() && steps.scottland_fetch.outcome == 'success'"
+        run: |
+          # The headless fixture uses bubblewrap, as in Scottland CI.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm --privileged --network none \
+            -e CARGO_HOME=/work/cargo-home \
+            -e SCOTTLAND_SOURCE=/work/scottland \
+            -e SCOTTLAND_HEADLESS_ISOLATION=1 \
+            -v "$GITHUB_WORKSPACE:/work" gooarchy-perf \
+            python3 harness/perf/runner.py run --source gooarchy \
+              --suite scottland --adapter perf/scottland-run \
+              --dependency scottland scottland --dependency harness harness \
+              --out results/scottland
+
+      - name: Fetch locked Gooarchy build dependencies
+        id: cargo_fetch
+        if: "!cancelled() && steps.environment.outcome == 'success'"
+        run: |
+          docker run --rm -e CARGO_HOME=/work/cargo-home \
+            -v "$GITHUB_WORKSPACE:/work" -w /work/gooarchy/system-tools gooarchy-perf \
+            cargo fetch --locked
+
+      - name: Measure Gooarchy system tools
+        if: "!cancelled() && steps.cargo_fetch.outcome == 'success'"
+        run: |
+          docker run --rm --network none -e CARGO_HOME=/work/cargo-home \
+            -v "$GITHUB_WORKSPACE:/work" gooarchy-perf \
+            python3 harness/perf/runner.py run --source gooarchy \
+              --suite gooarchy --adapter perf/gooarchy-run \
+              --dependency harness harness --out results/gooarchy
+
+      - name: Download comparison report
+        if: "!cancelled() && inputs.baseline_run_id != ''"
+        uses: actions/download-artifact@v4
+        with:
+          name: performance-report
+          path: baseline/
+          run-id: ${{ inputs.baseline_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Summarize suites
+        if: "!cancelled()"
+        run: |
+          baseline_args=()
+          if [[ -f baseline/report.json ]]; then
+            baseline_args=(--baseline baseline/report.json)
+          fi
+          python3 harness/perf/runner.py report --results results --out report \
+            "${baseline_args[@]}" scottland gooarchy
+          cat report/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: performance-observations
+          path: results/
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: performance-report
+          path: report/
