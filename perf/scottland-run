@@ -66,6 +66,14 @@ cleanup() {
   fi
   if ((status)); then
     printf 'Scottland adapter failed during %s.\n' "$stage" >&3
+    if [[ ${SCOTTLAND_PERF_CI_DIAGNOSTICS:-} == 1 ]]; then
+      for diagnostic in headless observe wayfire; do
+        if [[ -f $logs/$diagnostic.log ]]; then
+          printf '\n%s diagnostics\n' "$diagnostic" >&3
+          tail -40 "$logs/$diagnostic.log" >&3
+        fi
+      done
+    fi
   fi
   exit "$status"
 }
