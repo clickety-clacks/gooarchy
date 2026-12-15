@@ -74,7 +74,7 @@ jobs:
         run: |
           # The headless fixture uses bubblewrap, as in Scottland CI.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          docker run --rm --privileged --network none \
+          docker run --rm --init --privileged --network none \
             -e CARGO_HOME=/work/cargo-home \
             -e SCOTTLAND_SOURCE=/work/scottland \
             -e SCOTTLAND_HEADLESS_ISOLATION=1 \
