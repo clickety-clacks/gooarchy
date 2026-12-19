@@ -44,7 +44,7 @@ ShellRoot {
     id: settings
     onResolved: function(result) {
       if (result.done) {
-        Qt.quit()
+        root.finish()
         return
       }
       root.initialHarness = result.harness.value || "none"
@@ -99,6 +99,12 @@ ShellRoot {
   function selectModel(value) {
     var index = models.findIndex(function(choice) { return choice.value === value })
     modelChoice.currentIndex = Math.max(0, index)
+  }
+
+  // Leaving setup keeps a sign-in terminal it opened running.
+  function finish() {
+    windowClosed = true
+    if (!readiness.signingIn) Qt.quit()
   }
 
   function next() {
@@ -179,17 +185,13 @@ ShellRoot {
   }
 
   FloatingWindow {
-    visible: root.initialized
+    visible: root.initialized && !root.windowClosed
     title: "Set up Gooarchy AI"
     implicitWidth: 520
     implicitHeight: 380
     minimumSize: Qt.size(450, 345)
     color: AskPalette.menu.background
-    // Closing setup leaves a sign-in terminal it opened running.
-    onClosed: {
-      root.windowClosed = true
-      if (!readiness.signingIn) Qt.quit()
-    }
+    onClosed: root.finish()
 
     Dialog {
       id: fullAccess

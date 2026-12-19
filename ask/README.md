@@ -34,6 +34,8 @@ harness select its model.
 If the adapter stops offering a saved model, Ask keeps the preference visible
 so you can replace it explicitly. The **Ask** and **YOLO** control switches
 permission modes for the current session and saves the choice for future sessions.
+That choice is Ask's own, so Settings then shows the harness by name instead of
+**System default**. Choose **System default** again to follow the shared settings.
 
 Claude requires a separately installed `claude-agent-acp` on PATH. Set
 `ASK_CLAUDE_ACP_COMMAND` to a JSON array of arguments if the adapter lives

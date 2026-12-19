@@ -53,6 +53,12 @@ Item {
   // A prompt is waiting to learn whether its harness is signed in.
   property bool awaitingReadiness: false
   property bool signInRequested: false
+  // Sign-in already opened for the prompt being sent. A harness that refuses it
+  // again must not reopen the terminal by itself.
+  property bool signInTried: false
+  property bool signInAfterExit: false
+  // The composer text and transcript position of the prompt being answered.
+  property var activePrompt: null
   // An ordinary window needs the screen, so the overlay must not cover it.
   readonly property bool steppedAside: settingsOpen || (signInRequested && readiness.signingIn)
   // The transcript holds turns from a session the next agent cannot recall.
@@ -313,6 +319,9 @@ Item {
     startingAgent = false
     awaitingReadiness = false
     signInRequested = false
+    signInTried = false
+    signInAfterExit = false
+    activePrompt = null
     submitAfterExit = false
     memoryLost = false
     clipboard.running = false
@@ -1354,7 +1363,9 @@ Item {
       if (!root.startingAgent) {
         // Learn this before the first prompt. A harness already found ready is
         // not asked again; if its login lapses, the session itself says so.
-        if (root.readiness.harness !== root.agentName || root.readiness.status !== "ready")
+        // An open sign-in terminal is followed by its own check.
+        if (!root.readiness.signingIn
+            && (root.readiness.harness !== root.agentName || root.readiness.status !== "ready"))
           root.readiness.check(root.agentName)
         return
       }
@@ -1409,7 +1420,7 @@ Item {
   function awaitReadiness() {
     awaitingReadiness = true
     if (readiness.harness === agentName) {
-      if (readiness.rejected) {
+      if (readiness.rejected || readiness.signingIn) {
         requestSignIn()
         return
       }
@@ -1417,8 +1428,8 @@ Item {
         readinessKnown()
         return
       }
-      if (readiness.status === "checking" || readiness.signingIn) {
-        statusText = readiness.signingIn ? "Finish signing in, in the terminal…" : readiness.message
+      if (readiness.status === "checking") {
+        statusText = readiness.message
         return
       }
     }
@@ -1428,7 +1439,8 @@ Item {
 
   function readinessKnown() {
     if (readiness.status === "signed-out") {
-      if (!signInRequested) {
+      // Another window may have asked for this check while the terminal is open.
+      if (!signInRequested || readiness.signingIn) {
         requestSignIn()
         return
       }
@@ -1449,6 +1461,7 @@ Item {
 
   function requestSignIn() {
     signInRequested = true
+    signInTried = true
     if (awaitingReadiness) statusText = "Finish signing in, in the terminal…"
     readiness.signIn()
   }
@@ -1467,6 +1480,7 @@ Item {
     if (startingAgent || permissionPreference.running) return
     startingAgent = true
     signInRequested = false
+    signInTried = false
     startupDraft = draft
     statusText = "Reading agent settings…"
     agentPreferences.request(["show", "ask"])
@@ -1513,6 +1527,7 @@ Item {
     var followTail = isAtEnd()
     waiting = true
     statusText = "Thinking…"
+    activePrompt = { text: clearComposer ? prompt.text : text, index: messages.count }
     if (clearComposer) prompt.text = ""
     messages.append({ role: "You", body: text || "Image attached" })
     var promptIndex = messages.count - 1
@@ -1526,6 +1541,26 @@ Item {
     messages.append({ role: root.agentName === "claude" ? "Claude" : "Codex", body: "" })
     if (followTail) Qt.callLater(function() { root.anchorPrompt(promptIndex) })
     agent.write(JSON.stringify({ type: "prompt", text: text, images: images }) + "\n")
+  }
+
+  // The harness refused its login before answering. Take the prompt back so it
+  // can be sent after sign-in, and return what the next session should send.
+  function takeBackPrompt() {
+    if (!activeImageDraft)
+      activeImageDraft = { id: ++imageDraftSequence, text: activePrompt.text, images: [] }
+    var id = activeImageDraft.id
+    var index = activePrompt.index
+    if (activeReply === index + 1 && messages.get(activeReply).body === "") {
+      messages.remove(index, 2)
+      var retained = Object.assign({}, transcriptImages)
+      delete retained[index]
+      transcriptImages = retained
+      anchorActive = false
+    }
+    finishImagePrompt(false)
+    if (failedImageDrafts.some(function(draft) { return draft.id === id }))
+      return { retryId: id }
+    return { text: prompt.text, attachmentRevision: attachmentRevision }
   }
 
   function setPermissionMode(mode) {
@@ -1607,7 +1642,7 @@ Item {
         startingAgent = false
         if (memoryLost) {
           memoryLost = false
-          messages.append({ role: "Note",
+          if (messages.get(messages.count - 1).role !== "Note") messages.append({ role: "Note",
             body: "*This is a new session. The agent does not remember the conversation above.*" })
         }
         if (draft && draft.retryId !== undefined) {
@@ -1625,6 +1660,7 @@ Item {
         var incompleteImageReply = activeImageDraft && event.stopReason
           && event.stopReason !== "end_turn"
         finishImagePrompt(!incompleteImageReply)
+        signInTried = false
         waiting = false
         steeringPending = false
         statusText = incompleteImageReply
@@ -1673,6 +1709,8 @@ Item {
         statusText = String(event.message || "Agent error")
         Qt.callLater(function() { prompt.forceActiveFocus() })
       } else if (event.type === "fatal") {
+        var signInRequired = event.signInRequired === true
+        var heldDraft = signInRequired && waiting ? takeBackPrompt() : startupDraft
         finishImagePrompt(false)
         clearPermissions()
         bridgeReady = false
@@ -1686,9 +1724,15 @@ Item {
         activeReply = -1
         activeReplyMessageId = ""
         statusText = String(event.message || "Session lost")
-        if (event.signInRequired === true) {
+        if (signInRequired) {
           readiness.reject(agentName, statusText)
           statusText = ""
+          if (heldDraft && !signInTried) {
+            // Sign in once the refused session's process has closed.
+            startupDraft = heldDraft
+            startingAgent = true
+            signInAfterExit = true
+          }
         }
         Qt.callLater(function() { prompt.forceActiveFocus() })
       }
@@ -1744,7 +1788,10 @@ Item {
       // A fatal bridge event carries the useful launch/session error. Do not
       // replace it with the generic process-exit fallback a moment later.
       if (root.sessionLost) {
-        if (root.submitAfterExit) {
+        if (root.signInAfterExit) {
+          root.signInAfterExit = false
+          Qt.callLater(function() { if (root.startingAgent) root.awaitReadiness() })
+        } else if (root.submitAfterExit) {
           root.submitAfterExit = false
           Qt.callLater(root.submit)
         }

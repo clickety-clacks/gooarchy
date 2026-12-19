@@ -25,14 +25,19 @@ FloatingWindow {
   property string catalogStatus: ""
   readonly property string agentLabel: agent === "claude" ? "Claude" : "Codex"
   readonly property string defaultModelLabel: agentLabel + "’s own default"
-  // Ask has one harness choice. Following the system default means its harness
-  // and model both do; an Ask model on its own still names a harness.
+  // Ask has one harness choice. Following the system default means its harness,
+  // model and permission all do; Ask's own model or permission names a harness.
   readonly property bool followsSystem: !shared && preferences !== null
-    && preferences.harness.source !== "tool" && preferences.model.source !== "tool"
+    && preferences.harness.source !== "tool" && (agent === ""
+      || (preferences.model.source !== "tool" && preferences.permission.source !== "tool"))
   readonly property bool showHarnessSettings: agent !== "" && !followsSystem
   readonly property var modelChoices: [{ label: defaultModelLabel, value: "" }].concat(advertisedModels)
   signal reasoningApplied(string harness, string reasoningEffort)
-  onAgentChanged: if (visible) readiness.check(agent)
+  onAgentChanged: {
+    // The old harness's models must not be offered for the new one.
+    advertisedModels = []
+    if (visible) readiness.check(agent)
+  }
   onShowHarnessSettingsChanged: refreshModels()
   onModelChoicesChanged: Qt.callLater(root.syncModelIndex)
   onModelChanged: Qt.callLater(root.syncModelIndex)

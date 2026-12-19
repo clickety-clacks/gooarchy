@@ -423,11 +423,13 @@ fn resolve(settings: &Value, scope: &str) -> Value {
         (&Value::Null, "baseline")
     };
 
-    // A tool without its own harness follows the shared harness and model. A
-    // model it once chose for another harness must not hide the shared one.
-    let tool_model = tool
-        .get("model")
-        .filter(|model| tool.get("harness").is_some() || model["harness"] == *harness);
+    // A tool without its own harness follows the shared settings. A model or YOLO
+    // it once chose for another harness must not hide the shared choice.
+    let applies = |choice: &&Value| tool.get("harness").is_some() || choice["harness"] == *harness;
+    let tool_model = tool.get("model").filter(applies);
+    let tool_permission = tool
+        .get("permission")
+        .filter(|mode| mode["mode"] == "ask" || applies(mode));
     let (model, model_source, inactive_model) = match (tool_model, shared.get("model")) {
         (Some(model), _) if model["harness"] == *harness => (&model["id"], "tool", false),
         (Some(_), _) => (&Value::Null, "baseline", true),
@@ -437,7 +439,7 @@ fn resolve(settings: &Value, scope: &str) -> Value {
     };
 
     let (permission, permission_source, inactive_permission) =
-        match (tool.get("permission"), shared.get("permission")) {
+        match (tool_permission, shared.get("permission")) {
             (Some(mode), _) if mode["mode"] == "ask" || mode["harness"] == *harness => (
                 mode["mode"].as_str().expect("validated mode"),
                 "tool",

@@ -91,6 +91,11 @@ IpcHandler {
     return "ok"
   }
   function settings(): void { host.activeOverlay.settingsRequested() }
+  function attach(): void {
+    host.activeOverlay.addImageAttachments([{ name: "dot.png", mimeType: "image/png", size: 8, data: "iVBORw0KGgo=" }])
+  }
+  function pin(): void { host.pinActive() }
+  function permission(mode: string): void { host.activeOverlay.setPermissionMode(mode) }
   function toggle(): void { host.toggle() }
   function overlay(): string {
     return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
@@ -107,6 +112,7 @@ case "$name $*" in
   "codex login status")
     if signed_in; then echo 'Logged in using ChatGPT' >&2; else echo 'Not logged in' >&2; exit 1; fi ;;
   "claude auth status --json")
+    while [ -e "$E2E/hold-claude-status" ]; do sleep 0.1; done
     if [ -e "$E2E/claude-broken" ]; then echo "error: unknown option '--json'" >&2; exit 1; fi
     if signed_in; then echo '{"loggedIn": true, "email": "person@example.test"}'
     else echo '{"loggedIn": false}'; exit 1; fi ;;
@@ -120,6 +126,7 @@ case "$name $*" in
     done ;;
   "codex login"|"claude auth login")
     [ ! -e "$E2E/login-abandoned" ] || exit 1
+    rm -f "$E2E/login-expired" "$E2E/prompt-refused"
     : > "$E2E/$name-signed-in" ;;
   *) echo "unexpected: $name $*" >> "$E2E/unexpected"; exit 64 ;;
 esac
@@ -142,12 +149,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   const send = message => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
-  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
   if (method === "session/new") {
-    if (fs.existsSync(`${base}/login-expired`)) {
-      fs.rmSync(`${base}/login-expired`);
+    if (fs.existsSync(`${base}/login-expired`))
       return send({ id, error: { code: -32000, message: "Authentication required" } });
-    }
     return send({ id, result: { sessionId: "s",
       modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Ask", _meta: { kind: "standard" } }] },
       configOptions: [{ id: "model", category: "model", type: "select", name: "Model", currentValue: `${harness}-one`,
@@ -158,11 +163,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     return send({ id, result: { configOptions: [] } });
   }
   if (method === "session/prompt") {
-    const text = params.prompt[0].text;
+    const text = params.prompt[0].text, images = params.prompt.length - 1;
     if (text === "crash") process.exit(9);
+    if (fs.existsSync(`${base}/prompt-refused`))
+      return send({ id, error: { code: -32000, message: "Authentication required" } });
     prompts.push(text);
     send({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk",
-      messageId: String(prompts.length), content: { type: "text", text: `heard ${prompts.join("+")}` } } } });
+      messageId: String(prompts.length), content: { type: "text", text: `heard ${prompts.join("+")}${images ? " and an image" : ""}` } } } });
     return send({ id, result: { stopReason: "end_turn" } });
   }
   send({ id, result: {} });
@@ -381,18 +388,112 @@ class AskHarness(unittest.TestCase):
         self.shoot("ask-after-lost-session")
         self.assertFalse(any(call.startswith("ghostty") for call in self.calls()))
 
-    def test_login_refused_by_the_session_leads_to_sign_in(self):
+    def shown(self, text):
+        return [shown.strip() for shown in self.texts()].count(text)
+
+    def terminals(self):
+        return len([call for call in self.calls() if call.startswith("ghostty")])
+
+    def test_signing_out_while_ask_runs_opens_sign_in_on_the_next_prompt(self):
         self.settings_file(default={"harness": "codex"})
         self.mark("codex-signed-in")
-        self.mark("login-expired")
         self.launch()
-        self.send("hello")
-        self.see("needs you to sign in")
-        self.until(lambda: self.ipc("click", "Sign in…") == "ok", "the sign-in button")
-        self.until(lambda: "codex login" in self.calls(), "the login command")
-        self.until(lambda: self.ipc("overlay") == "shown", "Ask to return")
+        self.send("before")
+        self.see("heard before")
+
+        # A new window: the next session is refused when it starts.
+        self.ipc("toggle")
+        self.mark("codex-signed-in", False)
+        self.mark("login-expired")
+        self.ipc("toggle")
         self.send("hello")
         self.see("heard hello")
+        self.assertEqual(self.terminals(), 1)
+        self.assertEqual(self.shown("hello"), 1)
+
+        # The same window: the running session refuses the prompt itself.
+        self.mark("codex-signed-in", False)
+        self.mark("prompt-refused")
+        self.ipc("attach")
+        self.send("again")
+        self.see("heard again and an image")
+        self.assertEqual(self.terminals(), 2)
+        self.assertEqual(self.shown("again"), 1)
+        self.assertEqual(self.shown("heard hello"), 1)
+        self.assertEqual(len([text for text in self.texts() if "does not remember" in text]), 1)
+
+    def test_refused_login_without_a_new_one_asks_once_and_keeps_the_prompt(self):
+        self.settings_file(default={"harness": "codex"})
+        for refusal in ("login-expired", "prompt-refused"):
+            with self.subTest(refusal):
+                # The status command still reports the login the session refuses.
+                self.mark("codex-signed-in")
+                self.mark("login-abandoned")
+                self.mark(refusal)
+                before = self.terminals()
+                if hasattr(self, "page"):
+                    self.ipc("toggle")
+                    self.ipc("toggle")
+                else:
+                    self.launch()
+                self.send("keep me")
+                self.see("needs you to sign in")
+                time.sleep(1)
+                self.assertEqual(self.terminals(), before + 1)
+                self.assertEqual(self.ipc("draft"), "keep me")
+                self.mark("login-abandoned", False)
+                self.send("keep me")
+                self.see("heard keep me")
+
+    def test_second_window_leaves_a_prompt_waiting_for_sign_in(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("hold-terminal")
+        self.launch()
+        self.see("installed but not signed in")
+        self.send("held")
+        self.until(lambda: self.terminals() == 1, "the terminal")
+        self.ipc("pin")
+        self.ipc("toggle")
+        self.until(lambda: self.ipc("overlay") == "shown", "a second window")
+        checks = self.calls().count("codex app-server")
+        self.click("Check again")
+        self.until(lambda: self.calls().count("codex app-server") > checks, "another check")
+        self.see("installed but not signed in")
+        self.mark("hold-terminal", False)
+        self.see("heard held")
+        self.assertEqual(self.terminals(), 1)
+
+    def test_settings_shows_a_permission_ask_does_not_share(self):
+        self.settings_file(default={"harness": "codex", "permission": {"mode": "yolo", "harness": "codex"}})
+        self.mark("codex-signed-in")
+        self.launch()
+        self.see("YOLO")
+        self.ipc("permission", "permission")
+        self.until(lambda: self.saved()["overrides"]["ask"] == {"permission": {"mode": "ask"}}, "Ask's permission")
+        self.ipc("settings")
+        self.see("Permission")
+        chosen = json.loads(self.ipc("chosen"))
+        self.assertIn("Codex", chosen)
+        self.assertIn("Ask", chosen)
+        self.assertNotIn("System default", chosen)
+        self.click("System default")
+        self.see("Using Codex · Codex’s own default · Permission: YOLO")
+        self.assertEqual(json.loads(self.ipc("chosen")), ["System default"])
+
+    def test_switching_harness_withdraws_the_old_models(self):
+        self.settings_file(ask={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.mark("claude-signed-in")
+        self.mark("hold-claude-status")
+        self.launch()
+        self.ipc("settings")
+        self.until(lambda: self.ipc("pick", "codex-two") == "ok", "Codex's models")
+        self.until(lambda: "model" in self.saved()["overrides"]["ask"], "the saved model")
+        self.click("Claude")
+        self.see("Checking Claude")
+        self.assertEqual(self.ipc("pick", "codex-one"), "missing")
+        self.mark("hold-claude-status", False)
+        self.until(lambda: self.ipc("pick", "claude-two") == "ok", "Claude's models")
 
     def test_provider_without_an_openai_login_is_ready(self):
         self.settings_file(default={"harness": "codex"})
@@ -455,6 +556,19 @@ class AskHarness(unittest.TestCase):
         self.send("hello")
         self.see("heard hello")
         self.assertIn("model codex-two", self.calls())
+
+    def test_skipping_first_login_leaves_the_sign_in_terminal(self):
+        self.mark("hold-terminal")
+        self.launch("first-login.qml")
+        self.until(lambda: self.ipc("pick", "codex") == "ok", "the harness choice")
+        self.click("Next")
+        self.click("Sign in…")
+        self.until(lambda: self.terminals() == 1, "the terminal")
+        self.click("Skip")
+        self.until(lambda: self.texts() == [], "the window to close")
+        self.mark("hold-terminal", False)
+        self.process.wait(WAIT)
+        self.assertIn("codex login", self.calls())
 
     def test_first_login_walks_through_sign_in(self):
         self.mark("hold-terminal")
