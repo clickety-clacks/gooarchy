@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""End-to-end: Ask, its Settings and first-login set up a harness and keep working.
+
+Runs the real QML, bridge and `gooarchy agent` command in a private headless
+Wayfire session. The codex, claude, ACP adapter and ghostty commands are
+stand-ins, so no account, network or model is used.
+
+  tests/ask-harness-e2e.py [--screenshots DIR]
+
+Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). Set
+GOOARCHY_AGENT_BIN or ASK_NODE_MODULES to reuse a built tool or installed bridge
+dependencies. Run it on a test machine, not one in daily use.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+SOURCE = Path(__file__).resolve().parent.parent
+WAIT = 25
+SCREENSHOTS = None
+BUILD = None  # (gooarchy-agent binary, bridge node_modules)
+
+DRIVER = r'''
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+IpcHandler {
+  property var host
+  target: "e2e"
+
+  function all() {
+    var found = [], queue = [host]
+    while (queue.length) {
+      var node = queue.shift()
+      if (!node || found.indexOf(node) >= 0) continue
+      found.push(node)
+      if (node.visible === false) continue
+      for (var list of [node.e2eWindows, node.conversations, node.implicitWidth !== undefined && !node.contentItem ? node.children : null])
+        for (var i = 0; list && i < list.length; i++) queue.push(list[i])
+      if (node.contentItem) queue.push(node.contentItem)
+    }
+    return found
+  }
+  function shown(node) { return node.visible !== false && node.text !== undefined && node.text !== "" }
+  function texts(): string {
+    return JSON.stringify(all().filter(shown).map(function(node) { return String(node.text) }))
+  }
+  function chosen(): string {
+    return JSON.stringify(all().filter(function(node) { return node.chosen && node.visible && node.selected })
+      .map(function(node) { return node.label }))
+  }
+  function choices(): string {
+    return JSON.stringify(all().filter(function(node) { return node.chosen && node.visible })
+      .map(function(node) { return node.label }))
+  }
+  function click(label: string): string {
+    var node = all().find(function(item) {
+      return item.visible && item.enabled && ((item.chosen && item.label === label) || (item.clicked && item.text === label))
+    })
+    if (!node) return "missing"
+    if (node.chosen) node.chosen()
+    else node.clicked()
+    return "ok"
+  }
+  function pick(value: string): string {
+    var node = all().find(function(item) { return item.visible && item.textRole === "label" })
+    var index = node ? node.indexOfValue(value) : -1
+    if (index < 0) return "missing"
+    node.currentIndex = index
+    node.activated(index)
+    return "ok"
+  }
+  function composer() {
+    return all().find(function(node) { return node.placeholderText !== undefined && node.responsiveFontSize })
+  }
+  function draft(): string { return composer()?.text ?? "" }
+  function send(text: string): string {
+    var prompt = composer()
+    if (!prompt) return "missing"
+    prompt.text = text
+    host.activeOverlay.submit()
+    return "ok"
+  }
+  function settings(): void { host.activeOverlay.settingsRequested() }
+  function toggle(): void { host.toggle() }
+  function overlay(): string {
+    return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
+  }
+}
+'''
+
+HARNESS = r'''#!/bin/sh
+# Stand-in for the codex and claude commands.
+name=${0##*/}
+printf '%s %s\n' "$name" "$*" >> "$E2E/calls"
+signed_in() { [ -e "$E2E/$name-signed-in" ]; }
+case "$name $*" in
+  "codex login status")
+    if signed_in; then echo 'Logged in using ChatGPT' >&2; else echo 'Not logged in' >&2; exit 1; fi ;;
+  "claude auth status --json")
+    if [ -e "$E2E/claude-broken" ]; then echo "error: unknown option '--json'" >&2; exit 1; fi
+    if signed_in; then echo '{"loggedIn": true, "email": "person@example.test"}'
+    else echo '{"loggedIn": false}'; exit 1; fi ;;
+  "codex app-server")
+    need=true; [ ! -e "$E2E/codex-own-provider" ] || need=false
+    while read -r line; do
+      case $line in
+        *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+        *'"account/read"'*) echo '{"id":2,"result":{"account":null,"requiresOpenaiAuth":'$need'}}' ;;
+      esac
+    done ;;
+  "codex login"|"claude auth login")
+    [ ! -e "$E2E/login-abandoned" ] || exit 1
+    : > "$E2E/$name-signed-in" ;;
+  *) echo "unexpected: $name $*" >> "$E2E/unexpected"; exit 64 ;;
+esac
+'''
+
+GHOSTTY = r'''#!/bin/sh
+printf 'ghostty %s\n' "$*" >> "$E2E/calls"
+while [ -e "$E2E/hold-terminal" ]; do sleep 0.1; done
+while [ "$1" != -e ]; do shift; done
+shift
+exec "$@" < /dev/null
+'''
+
+ADAPTER = r'''
+const fs = require("node:fs"), base = process.env.E2E;
+const harness = process.argv[2];
+fs.appendFileSync(`${base}/calls`, `adapter ${harness}\n`);
+const prompts = [];
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const send = message => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (method === "session/new") {
+    if (fs.existsSync(`${base}/login-expired`)) {
+      fs.rmSync(`${base}/login-expired`);
+      return send({ id, error: { code: -32000, message: "Authentication required" } });
+    }
+    return send({ id, result: { sessionId: "s",
+      modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Ask", _meta: { kind: "standard" } }] },
+      configOptions: [{ id: "model", category: "model", type: "select", name: "Model", currentValue: `${harness}-one`,
+        options: [{ name: `${harness} One`, value: `${harness}-one` }, { name: `${harness} Two`, value: `${harness}-two` }] }] } });
+  }
+  if (method === "session/set_config_option") {
+    fs.appendFileSync(`${base}/calls`, `model ${params.value}\n`);
+    return send({ id, result: { configOptions: [] } });
+  }
+  if (method === "session/prompt") {
+    const text = params.prompt[0].text;
+    if (text === "crash") process.exit(9);
+    prompts.push(text);
+    send({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk",
+      messageId: String(prompts.length), content: { type: "text", text: `heard ${prompts.join("+")}` } } } });
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  send({ id, result: {} });
+});
+'''
+
+WAYFIRE = "[core]\nplugins =\nxwayland = false\n"
+
+
+def prepare(scratch):
+    """Build the settings command and bridge dependencies together."""
+    agent, modules = os.environ.get("GOOARCHY_AGENT_BIN"), os.environ.get("ASK_NODE_MODULES")
+    jobs = []
+    if not agent:
+        agent = scratch / "target/debug/gooarchy-agent"
+        jobs.append(subprocess.Popen(
+            ["cargo", "build", "--locked", "--package", "gooarchy-agent", "--target-dir", scratch / "target"],
+            cwd=SOURCE / "system-tools"))
+    if not modules:
+        bridge = scratch / "npm"
+        bridge.mkdir()
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(SOURCE / "ask/bridge" / name, bridge)
+        modules = bridge / "node_modules"
+        jobs.append(subprocess.Popen(
+            ["npm", "ci", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=bridge))
+    if any([job.wait() for job in jobs]):
+        sys.exit("Could not build the tools this test runs.")
+    return Path(agent).resolve(), Path(modules).resolve()
+
+
+class AskHarness(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="ask-e2e-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.processes = []
+        self.addCleanup(self.stop)
+        self.bin, self.runtime = self.base / "bin", self.base / "run"
+        for directory in (self.bin, self.runtime, self.base / "home", self.base / "config/gooarchy"):
+            directory.mkdir(parents=True)
+        self.runtime.chmod(0o700)
+        self.app = self.base / "ask"
+        shutil.copytree(SOURCE / "ask", self.app, ignore=shutil.ignore_patterns("node_modules"))
+        (self.app / "bridge/node_modules").symlink_to(BUILD[1])
+        (self.app / "E2eDriver.qml").write_text(DRIVER)
+        with open(self.app / "qmldir", "a") as qmldir:
+            qmldir.write("E2eDriver 1.0 E2eDriver.qml\n")
+        # Quickshell does not let a script walk its windows, so name them here.
+        self.hook("shell.qml", "  Ask { id: ask }\n", "  E2eDriver { host: ask }\n")
+        self.hook("Ask.qml", "  id: root\n", "  readonly property var e2eWindows: [settings]\n")
+        self.hook("Conversation.qml", "  id: root\n", "  readonly property var e2eWindows: [panel, pinnedWindow]\n")
+        self.hook("first-login.qml", "  id: root\n",
+                  "  readonly property var e2eWindows: [setupWindow]\n  E2eDriver { host: root }\n")
+        self.hook("first-login.qml", "  FloatingWindow {\n", "    id: setupWindow\n")
+        (self.base / "adapter.cjs").write_text(ADAPTER)
+        self.script("gooarchy", f'#!/bin/sh\nshift\nexec "{BUILD[0]}" "$@"\n')
+        self.script("ghostty", GHOSTTY)
+        self.script("codex", HARNESS)
+        self.script("claude", HARNESS)
+        (self.base / "calls").touch()
+        adapter = [shutil.which("node"), str(self.base / "adapter.cjs")]
+        self.env = {
+            "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.base / "home"), "E2E": str(self.base),
+            "XDG_RUNTIME_DIR": str(self.runtime), "XDG_CONFIG_HOME": str(self.base / "config"),
+            "LANG": "C.UTF-8", "QT_QPA_PLATFORM": "wayland", "QT_QUICK_BACKEND": "software",
+            "WLR_BACKENDS": "headless", "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1",
+            "ASK_CODEX_ACP_COMMAND": json.dumps([*adapter, "codex"]),
+            "ASK_CLAUDE_ACP_COMMAND": json.dumps([*adapter, "claude"]),
+        }
+        config = self.base / "wayfire.ini"
+        config.write_text(WAYFIRE)
+        self.start(["wayfire", "-c", config], "wayfire.log")
+        self.until(lambda: list(self.runtime.glob("wayland-?")), "the compositor")
+        self.env["WAYLAND_DISPLAY"] = next(self.runtime.glob("wayland-?")).name
+
+    def script(self, name, text):
+        path = self.bin / name
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def hook(self, name, after, line):
+        path = self.app / name
+        text = path.read_text()
+        self.assertIn(after, text)
+        path.write_text(text.replace(after, after + line, 1))
+
+    def start(self, command, log):
+        with open(self.base / log, "wb") as output:
+            process = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL,
+                                       stdout=output, stderr=output, start_new_session=True)
+        self.processes.append(process)
+        return process
+
+    def stop(self):
+        for process in reversed(self.processes):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+
+    def settings_file(self, default=None, ask=None):
+        (self.base / "config/gooarchy/agent.json").write_text(json.dumps({
+            "version": 1, "default": default or {}, "overrides": {"ask": ask or {}}, "askMigration": 1}))
+
+    def saved(self):
+        return json.loads((self.base / "config/gooarchy/agent.json").read_text())
+
+    def mark(self, name, present=True):
+        (self.base / name).touch() if present else (self.base / name).unlink()
+
+    def calls(self):
+        return (self.base / "calls").read_text().splitlines()
+
+    def launch(self, page="shell.qml"):
+        self.page = self.app / page
+        self.process = self.start(["qs", "-p", self.page], "qs.log")
+        self.until(lambda: self.ipc("texts", check=False), "the window")
+
+    def ipc(self, *args, check=True):
+        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", "e2e", *args],
+                                env=self.env, capture_output=True, text=True)
+        if result.returncode:
+            if check:
+                self.fail(result.stdout + result.stderr + self.logs())
+            return ""
+        return result.stdout.strip()
+
+    def logs(self):
+        return "\n".join(f"--- {name}\n{(self.base / name).read_text()[-3000:]}"
+                         for name in ("qs.log", "calls") if (self.base / name).exists())
+
+    def texts(self):
+        return json.loads(self.ipc("texts"))
+
+    def until(self, condition, what):
+        deadline = time.monotonic() + WAIT
+        while time.monotonic() < deadline:
+            value = condition()
+            if value:
+                return value
+            if hasattr(self, "process") and self.process.poll() is not None:
+                break
+            time.sleep(0.1)
+        shown = self.ipc("texts", check=False) if hasattr(self, "page") else ""
+        self.fail(f"Did not see {what}.\nShown: {shown}\n{self.logs()}")
+
+    def see(self, text):
+        self.until(lambda: any(text in shown for shown in self.texts()), repr(text))
+
+    def click(self, label):
+        self.until(lambda: self.ipc("click", label) == "ok", f"the {label!r} control")
+
+    def send(self, text):
+        self.until(lambda: self.ipc("send", text) == "ok", "the prompt box")
+
+    def shoot(self, name):
+        if SCREENSHOTS:
+            time.sleep(0.8)  # let the window's fade finish
+            subprocess.run(["grim", SCREENSHOTS / f"{name}.png"], env=self.env, check=True)
+
+    def tearDown(self):
+        # Every harness command outside the status and login ones is a failure.
+        self.assertFalse((self.base / "unexpected").exists(), self.logs())
+
+    def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
+        for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
+            with self.subTest(harness):
+                self.settings_file(default={"harness": harness})
+                self.mark("hold-terminal")
+                if not hasattr(self, "page"):
+                    self.launch()
+                self.see("installed but not signed in")
+                self.shoot(f"ask-{harness}-signed-out")
+                self.send("hello")
+                self.until(lambda: any(call.startswith("ghostty") for call in self.calls()), "the terminal")
+                self.assertEqual(self.ipc("overlay"), "hidden")
+                self.assertNotIn(f"adapter {harness}", self.calls())
+                self.mark("hold-terminal", False)
+                self.see("heard hello")
+                self.assertEqual(self.ipc("overlay"), "shown")
+                self.assertIn(login, self.calls())
+                (self.base / "calls").write_text("")
+                self.ipc("toggle")
+                self.settings_file(default={"harness": "claude"})
+                self.ipc("toggle")
+
+    def test_unfinished_sign_in_keeps_the_draft(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("login-abandoned")
+        self.launch()
+        self.see("installed but not signed in")
+        self.send("keep me")
+        self.until(lambda: "codex login" in self.calls(), "the login command")
+        self.see("Sign in…")
+        self.assertEqual(self.ipc("draft"), "keep me")
+        self.assertNotIn("adapter codex", self.calls())
+        self.mark("login-abandoned", False)
+        self.send("keep me")
+        self.see("heard keep me")
+
+    def test_prompt_after_a_lost_session_starts_a_new_one(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.launch()
+        self.send("first")
+        self.see("heard first")
+        self.send("crash")
+        self.see("closed the connection")
+        self.send("second")
+        self.see("heard second")
+        shown = [text.strip() for text in self.texts()]
+        self.assertIn("heard first", shown)
+        self.assertEqual(len([text for text in shown if "does not remember" in text]), 1)
+        self.assertNotIn("Start new session", shown)
+        self.shoot("ask-after-lost-session")
+        self.assertFalse(any(call.startswith("ghostty") for call in self.calls()))
+
+    def test_login_refused_by_the_session_leads_to_sign_in(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.mark("login-expired")
+        self.launch()
+        self.send("hello")
+        self.see("needs you to sign in")
+        self.until(lambda: self.ipc("click", "Sign in…") == "ok", "the sign-in button")
+        self.until(lambda: "codex login" in self.calls(), "the login command")
+        self.until(lambda: self.ipc("overlay") == "shown", "Ask to return")
+        self.send("hello")
+        self.see("heard hello")
+
+    def test_provider_without_an_openai_login_is_ready(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-own-provider")
+        self.launch()
+        self.send("hello")
+        self.see("heard hello")
+        self.assertFalse(any(call.startswith("ghostty") for call in self.calls()))
+
+    def test_missing_and_unresponsive_harnesses_are_named(self):
+        self.settings_file(default={"harness": "codex"})
+        (self.bin / "codex").unlink()
+        if shutil.which("codex", path="/usr/bin:/bin"):
+            self.skipTest("codex is installed system-wide")
+        self.launch()
+        self.see("Codex is not installed")
+        self.ipc("toggle")
+        self.settings_file(default={"harness": "claude"})
+        self.mark("claude-broken")
+        self.ipc("toggle")
+        self.see("Claude Code is installed but did not answer")
+
+    def test_settings_has_one_harness_choice(self):
+        self.settings_file(default={"harness": "codex", "model": {"harness": "codex", "id": "codex-two"}})
+        self.mark("codex-signed-in")
+        self.launch()
+        self.ipc("settings")
+        self.see("Codex is installed, signed in and responding.")
+        choices = json.loads(self.ipc("choices"))
+        self.assertEqual([choice for choice in choices if choice != "Reset"],
+                         ["System default", "Codex", "Claude"])
+        self.assertEqual(json.loads(self.ipc("chosen")), ["System default"])
+        self.see("Using Codex · codex-two · Permission: Ask")
+        for hidden in ("Model", "Permission", "Thinking"):
+            self.assertNotIn(hidden, self.texts())
+        self.shoot("settings-system-default")
+
+        self.click("Claude")
+        self.see("Claude Code is installed but not signed in.")
+        for label in ("Model", "Permission", "Thinking"):
+            self.see(label)
+        self.shoot("settings-claude-signed-out")
+        self.click("Sign in…")
+        self.see("Claude Code is installed, signed in and responding.")
+        self.until(lambda: self.ipc("pick", "claude-two") == "ok", "Claude's models")
+        self.until(lambda: self.saved()["overrides"]["ask"].get("model")
+                   == {"harness": "claude", "id": "claude-two"}, "the saved model")
+        self.click("high")
+        self.until(lambda: "high" in json.loads(self.ipc("chosen")), "the thinking choice")
+        self.shoot("settings-claude-ready")
+
+        self.click("System default")
+        self.until(lambda: self.saved()["overrides"]["ask"] == {}, "Ask to follow the system default")
+        self.see("Using Codex · codex-two · Permission: Ask")
+        self.assertNotIn("Model", self.texts())
+        self.click("Change system default…")
+        self.until(lambda: json.loads(self.ipc("choices")) == ["No harness", "Codex", "Claude", "Ask", "YOLO"], "the system default")
+        self.shoot("settings-change-system-default")
+        self.ipc("settings")
+        self.send("hello")
+        self.see("heard hello")
+        self.assertIn("model codex-two", self.calls())
+
+    def test_first_login_walks_through_sign_in(self):
+        self.mark("hold-terminal")
+        self.launch("first-login.qml")
+        self.see("Choose your default AI harness")
+        self.until(lambda: self.ipc("pick", "claude") == "ok", "the harness choice")
+        self.click("Next")
+        self.see("Claude Code is installed but not signed in.")
+        self.shoot("first-login-sign-in")
+        self.click("Sign in…")
+        self.see("Finish signing in, in the terminal")
+        self.mark("hold-terminal", False)
+        self.see("Model and permissions")
+        self.until(lambda: self.ipc("pick", "claude-two") == "ok", "Claude's models")
+        self.shoot("first-login-details")
+        self.click("Save defaults")
+        self.process.wait(WAIT)
+        self.assertEqual(self.saved()["default"]["harness"], "claude")
+        self.assertEqual(self.saved()["default"]["model"]["id"], "claude-two")
+        self.assertIn("claude auth login", self.calls())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--screenshots", type=Path)
+    options, rest = parser.parse_known_args()
+    if options.screenshots:
+        SCREENSHOTS = options.screenshots.resolve()
+        SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ask-e2e-build-") as build:
+        BUILD = prepare(Path(build))
+        unittest.main(argv=[sys.argv[0], *rest])

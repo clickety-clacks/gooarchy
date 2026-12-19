@@ -10,7 +10,10 @@ import Quickshell.Io
 
 ShellRoot {
   id: root
-  property bool choosingDetails: false
+  // "harness", then "signin" for Codex or Claude, then "details"
+  property string step: "harness"
+  readonly property bool choosingDetails: step === "details"
+  property bool windowClosed: false
   property bool initialized: false
   property bool canApply: false
   property string errorText: ""
@@ -60,6 +63,14 @@ ShellRoot {
     }
   }
 
+  HarnessReadiness {
+    id: readiness
+    onChecked: {
+      if (root.windowClosed) Qt.quit()
+      else if (root.step === "signin" && status === "ready") root.chooseDetails()
+    }
+  }
+
   Process {
     id: catalog
     command: Paths.agentBridge().concat(["--model-catalog", root.catalogHarness])
@@ -90,8 +101,17 @@ ShellRoot {
     modelChoice.currentIndex = Math.max(0, index)
   }
 
+  function next() {
+    if (harness === "none") {
+      chooseDetails()
+      return
+    }
+    step = "signin"
+    readiness.check(harness)
+  }
+
   function chooseDetails() {
-    choosingDetails = true
+    step = "details"
     advertisedModels = []
     selectModel(harness === initialHarness ? initialModel : "native")
     permissionChoice.currentIndex = harness === initialHarness && initialPermission === "yolo" ? 1 : 0
@@ -165,7 +185,11 @@ ShellRoot {
     implicitHeight: 380
     minimumSize: Qt.size(450, 345)
     color: AskPalette.menu.background
-    onClosed: Qt.quit()
+    // Closing setup leaves a sign-in terminal it opened running.
+    onClosed: {
+      root.windowClosed = true
+      if (!readiness.signingIn) Qt.quit()
+    }
 
     Dialog {
       id: fullAccess
@@ -192,7 +216,8 @@ ShellRoot {
       spacing: 12
 
       Label {
-        text: !root.choosingDetails ? "Choose your default AI harness"
+        text: root.step === "harness" ? "Choose your default AI harness"
+          : root.step === "signin" ? "Sign in to " + harnessChoice.currentText
           : root.harness === "none" ? "AI defaults will stay off" : "Model and permissions"
         color: AskPalette.menu.text
         font.pixelSize: Style.font.title
@@ -201,7 +226,11 @@ ShellRoot {
         Layout.fillWidth: true
         color: AskPalette.menu.text
         wrapMode: Text.Wrap
-        text: root.choosingDetails
+        text: root.step === "signin"
+          ? (readiness.signingIn ? "Finish signing in, in the terminal. Setup continues when it closes."
+            : readiness.message + (readiness.status === "signed-out"
+              ? " Sign in opens a terminal and runs its login command." : ""))
+          : root.choosingDetails
           ? "These defaults apply across Gooarchy tools. Existing tool overrides stay in place."
           : "Choose Codex or Claude for Gooarchy tools, or None to leave AI off by default."
       }
@@ -214,7 +243,7 @@ ShellRoot {
       }
       SetupChoice {
         id: harnessChoice
-        visible: !root.choosingDetails
+        visible: root.step === "harness"
         enabled: root.canApply
         Layout.fillWidth: true
         model: root.harnesses
@@ -259,18 +288,31 @@ ShellRoot {
         Item { Layout.fillWidth: true }
         SetupButton {
           text: "Back"
-          visible: root.choosingDetails
-          enabled: !settings.awaitingResult
+          visible: root.step !== "harness"
+          enabled: !settings.awaitingResult && !readiness.signingIn
           onClicked: {
             catalog.running = false
-            root.choosingDetails = false
+            root.step = "harness"
           }
         }
         SetupButton {
-          text: root.choosingDetails ? "Save defaults" : "Next"
-          enabled: root.canApply && !settings.awaitingResult
+          text: "Check again"
+          visible: root.step === "signin" && readiness.status !== "checking"
+          enabled: !readiness.signingIn
+          onClicked: readiness.check(root.harness)
+        }
+        SetupButton {
+          text: "Sign in…"
+          visible: root.step === "signin" && readiness.status === "signed-out"
+          enabled: !readiness.signingIn
+          onClicked: readiness.signIn()
+        }
+        SetupButton {
+          text: root.choosingDetails ? "Save defaults" : root.step === "signin" ? "Not now" : "Next"
+          enabled: root.canApply && !settings.awaitingResult && !readiness.signingIn
           onClicked: {
-            if (!root.choosingDetails) root.chooseDetails()
+            if (root.step === "harness") root.next()
+            else if (root.step === "signin") root.chooseDetails()
             else if (permissionChoice.currentIndex === 1 && root.harness !== "none") fullAccess.open()
             else root.apply(false)
           }

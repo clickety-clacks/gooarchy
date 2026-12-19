@@ -4,6 +4,7 @@ singleton Style 1.0 Style.qml
 Ask 1.0 Ask.qml
 AgentPreferences 1.0 AgentPreferences.qml
 Conversation 1.0 Conversation.qml
+HarnessReadiness 1.0 HarnessReadiness.qml
 MenuSearch 1.0 MenuSearch.qml
 Settings 1.0 Settings.qml
 ShortcutFocus 1.0 ShortcutFocus.qml

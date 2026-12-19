@@ -226,6 +226,9 @@ Item {
     Conversation {}
   }
 
+  // Owned here so closing a conversation never closes its sign-in terminal.
+  HarnessReadiness { id: harnessReadiness }
+
   function removeConversation(conversation) {
     if (activeOverlay === conversation) activeOverlay = null
     var remaining = []
@@ -238,7 +241,7 @@ Item {
   }
 
   function createConversation(payloadJson) {
-    var conversation = conversationComponent.createObject(root)
+    var conversation = conversationComponent.createObject(root, { readiness: harnessReadiness })
     if (!conversation) return null
     conversationSequence++
     conversation.windowTitle = "Gooarchy Ask #" + conversationSequence

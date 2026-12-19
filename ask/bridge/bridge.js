@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import { resolveHarness, resolveExecutable, resolveAdapter } from "./harness-policy.js";
-import { explainHarnessError, needsNewSession } from "./harness-errors.js";
+import { explainHarnessError, needsNewSession, needsSignIn } from "./harness-errors.js";
 import { agentModeFor } from "./permission-mode.js";
 import {
   ClientSideConnection,
@@ -343,7 +343,8 @@ function receiveInput(line) {
       .catch((error) => {
         turnRunning = false;
         const fatal = needsNewSession(error);
-        emit({ type: fatal ? "fatal" : "error", message: explainHarnessError(error, agentName) });
+        emit({ type: fatal ? "fatal" : "error", message: explainHarnessError(error, agentName),
+          signInRequired: needsSignIn(error) });
         if (fatal) shutdown().finally(() => process.exit(1));
       });
   } else if (message.type === "steer") {
@@ -399,6 +400,7 @@ start().then(() => {
   if (catalogOnly && !shuttingDown) return shutdown().finally(() => process.exit(0));
 }).catch((error) => {
   if (shuttingDown) return;
-  emit({ type: "fatal", message: explainHarnessError(error, agentName) });
+  emit({ type: "fatal", message: explainHarnessError(error, agentName),
+    signInRequired: needsSignIn(error) });
   return shutdown().finally(() => process.exit(1));
 }).finally(() => clearTimeout(catalogTimeout));
