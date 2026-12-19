@@ -68,7 +68,10 @@ IpcHandler {
     })
     if (!node) return "missing"
     if (node.chosen) node.chosen()
-    else node.clicked()
+    else {
+      node.forceActiveFocus(Qt.MouseFocusReason)  // as a real click does
+      node.clicked()
+    }
     return "ok"
   }
   function pick(value: string): string {
@@ -82,6 +85,7 @@ IpcHandler {
   function composer() {
     return all().find(function(node) { return node.placeholderText !== undefined && node.responsiveFontSize })
   }
+  function promptFocused(): string { return String(composer()?.activeFocus ?? false) }
   function draft(): string { return composer()?.text ?? "" }
   function send(text: string): string {
     var prompt = composer()
@@ -154,7 +158,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     if (fs.existsSync(`${base}/login-expired`))
       return send({ id, error: { code: -32000, message: "Authentication required" } });
     return send({ id, result: { sessionId: "s",
-      modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Ask", _meta: { kind: "standard" } }] },
+      modes: { currentModeId: "default", availableModes: [harness === "claude" ? { id: "default", name: "Manual" }
+        : { id: "default", name: "Ask", _meta: { kind: "standard" } }] },
       configOptions: [{ id: "model", category: "model", type: "select", name: "Model", currentValue: `${harness}-one`,
         options: [{ name: `${harness} One`, value: `${harness}-one` }, { name: `${harness} Two`, value: `${harness}-two` }] }] } });
   }
@@ -165,6 +170,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   if (method === "session/prompt") {
     const text = params.prompt[0].text, images = params.prompt.length - 1;
     if (text === "crash") process.exit(9);
+    if (fs.existsSync(`${base}/key-rejected`)) {
+      fs.rmSync(`${base}/key-rejected`);
+      return send({ id, error: { code: -32603, message: "Internal error", data: { message: "401 Unauthorized",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } } } } });
+    }
     if (fs.existsSync(`${base}/prompt-refused`))
       return send({ id, error: { code: -32000, message: "Authentication required" } });
     prompts.push(text);
@@ -421,6 +431,25 @@ class AskHarness(unittest.TestCase):
         self.assertEqual(self.shown("again"), 1)
         self.assertEqual(self.shown("heard hello"), 1)
         self.assertEqual(len([text for text in self.texts() if "does not remember" in text]), 1)
+
+    def test_rejected_codex_key_opens_sign_in(self):
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.mark("key-rejected")
+        self.launch()
+        self.send("hello")
+        self.see("heard hello")
+        self.assertEqual(self.terminals(), 1)
+
+    def test_check_again_keeps_the_prompt_focused(self):
+        self.settings_file(default={"harness": "codex"})
+        self.launch()
+        self.see("installed but not signed in")
+        self.until(lambda: self.ipc("promptFocused") == "true", "the prompt to take focus")
+        self.mark("codex-signed-in")
+        self.click("Check again")
+        self.until(lambda: "Check again" not in self.texts(), "the notice to go")
+        self.assertEqual(self.ipc("promptFocused"), "true")
 
     def test_refused_login_without_a_new_one_asks_once_and_keeps_the_prompt(self):
         self.settings_file(default={"harness": "codex"})

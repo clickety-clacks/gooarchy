@@ -1,7 +1,15 @@
 import { harnessName } from "./harness-policy.js";
 
+// codex-acp reports a rejected saved login as an internal error, with Codex's
+// own error in its data: "unauthorized", or an HTTP failure with its status.
+function codexRejectedLogin(error) {
+  const info = error?.data?.codexErrorInfo;
+  return info === "unauthorized"
+    || Object.values(info && typeof info === "object" ? info : {})[0]?.httpStatusCode === 401;
+}
+
 export function needsSignIn(error) {
-  return /authentication required|not logged in|please log in|please login/i.test(String(error?.message || error || ""));
+  return codexRejectedLogin(error) || /authentication required|not logged in|please log in|please login/i.test(String(error?.message || error || ""));
 }
 
 export function needsNewSession(error) {

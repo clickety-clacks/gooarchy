@@ -34,6 +34,11 @@ const adapter = `
         code: -32602, message: "Fixture adapter rejected permission mode",
       }}));
     }
+    if (method === "session/set_mode" && process.env.TEST_MODES === "other") {
+      console.log(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+        sessionId: "fixture", update: { sessionUpdate: "current_mode_update", currentModeId: "acceptEdits" } } }));
+      return reply({});
+    }
     if (method === "session/set_mode") currentMode = params.modeId;
     if (method === "session/prompt") {
       if (process.env.TEST_CLAUDE && currentMode !== "default") {
@@ -99,4 +104,7 @@ test("Claude Ask replaces acceptEdits or blocks readiness", { timeout: 10000 }, 
   const rejected = await runSession("only-edits", "claude");
   assert(!rejected.some(event => event.type === "ready"));
   assert.match(rejected.find(event => event.type === "fatal").message, /cannot enforce/);
+  const replaced = await runSession("other", "claude");
+  assert(!replaced.some(event => event.type === "ready"));
+  assert.match(replaced.find(event => event.type === "fatal").message, /did not apply/);
 });

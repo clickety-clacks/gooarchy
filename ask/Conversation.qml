@@ -2218,7 +2218,10 @@ Item {
               }
               Button {
                 text: "Check again"
-                onClicked: root.readiness.check(root.agentName)
+                onClicked: {
+                  root.readiness.check(root.agentName)
+                  prompt.forceActiveFocus()
+                }
               }
               Button {
                 text: "Settings…"

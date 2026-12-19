@@ -36,6 +36,18 @@ test("Ask leaves automatic review for a mode that asks", () => {
     { ...claude, currentModeId: "acceptEdits" }, "claude"), "default");
 });
 
+test("current Claude adapters name modes without a kind", () => {
+  // As advertised by claude-agent-acp 0.115.1 and 0.118.1.
+  const current = { currentModeId: "acceptEdits",
+    availableModes: claude.availableModes.map(({ id, name }) => ({ id, name })) };
+  assert.equal(agentModeFor("permission", current, "claude"), "default");
+  assert.equal(agentModeFor("yolo", current, "claude"), "bypassPermissions");
+  const without = (id) => ({ ...current, availableModes: current.availableModes.filter(mode => mode.id !== id) });
+  assert.equal(agentModeFor("permission", without("default"), "claude"), null);
+  assert.equal(agentModeFor("yolo", without("bypassPermissions"), "claude"), null);
+  assert.equal(agentModeFor("yolo", current, "codex"), null);
+});
+
 test("no matching mode means no mode change", () => {
   assert.equal(agentModeFor("yolo", undefined), null);
   assert.equal(agentModeFor("yolo", { availableModes: [mode("x", "standard")] }), null);
