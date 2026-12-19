@@ -13,10 +13,12 @@ const HELP: &str = "Usage: gooarchy agent show default|TOOL
        gooarchy agent set default|TOOL model MODEL_ID|native [--for-harness HARNESS]
        gooarchy agent set default|TOOL permission ask|yolo [--confirm-yolo HARNESS]
        gooarchy agent clear default|TOOL harness|model|permission
+       gooarchy agent clear TOOL
        gooarchy agent setup show|skip
        gooarchy agent setup apply HARNESS MODEL PERMISSION [--confirm-yolo HARNESS]
 
 Settings belong to your account. Clearing a tool field follows the Gooarchy default.
+Clearing a tool without naming a field makes all of its choices follow the Gooarchy default.
 Shared YOLO allows tools using that harness to run without asking for approval.
 Use --confirm-yolo HARNESS only if you want that scope (or the named tool's scope for an override).
 ";
@@ -40,6 +42,7 @@ fn entry() -> Result<(), Failure> {
             return Ok(());
         }
         ["show", scope] => ("show", *scope, "", "", None),
+        ["clear", scope] if *scope != "default" => ("clear", *scope, "", "", None),
         ["clear", scope, field] => ("clear", *scope, *field, "", None),
         ["set", scope, field, value] => ("set", *scope, *field, *value, None),
         [
@@ -56,7 +59,9 @@ fn entry() -> Result<(), Failure> {
         _ => return failure("Run 'gooarchy agent --help' for settings commands."),
     };
     if !valid_scope(scope)
-        || (command != "show" && !matches!(field, "harness" | "model" | "permission"))
+        || (command != "show"
+            && args.len() != 2
+            && !matches!(field, "harness" | "model" | "permission"))
     {
         return failure("Choose a tool and one of: harness, model, permission.");
     }
@@ -71,7 +76,11 @@ fn entry() -> Result<(), Failure> {
         set(&mut settings, scope, field, value, expected_harness)?;
     } else if command == "clear" {
         if let Some(fields) = scope_values_mut(&mut settings, scope).as_object_mut() {
-            fields.remove(field);
+            if field.is_empty() {
+                fields.clear();
+            } else {
+                fields.remove(field);
+            }
         }
     }
     if command != "show" || migrated {
@@ -414,7 +423,14 @@ fn resolve(settings: &Value, scope: &str) -> Value {
         (&Value::Null, "baseline")
     };
 
-    let (model, model_source, inactive_model) = match (tool.get("model"), shared.get("model")) {
+    // A tool without its own harness follows the shared settings. A model or YOLO
+    // it once chose for another harness must not hide the shared choice.
+    let applies = |choice: &&Value| tool.get("harness").is_some() || choice["harness"] == *harness;
+    let tool_model = tool.get("model").filter(applies);
+    let tool_permission = tool
+        .get("permission")
+        .filter(|mode| mode["mode"] == "ask" || applies(mode));
+    let (model, model_source, inactive_model) = match (tool_model, shared.get("model")) {
         (Some(model), _) if model["harness"] == *harness => (&model["id"], "tool", false),
         (Some(_), _) => (&Value::Null, "baseline", true),
         (None, Some(model)) if model["harness"] == *harness => (&model["id"], "shared", false),
@@ -423,7 +439,7 @@ fn resolve(settings: &Value, scope: &str) -> Value {
     };
 
     let (permission, permission_source, inactive_permission) =
-        match (tool.get("permission"), shared.get("permission")) {
+        match (tool_permission, shared.get("permission")) {
             (Some(mode), _) if mode["mode"] == "ask" || mode["harness"] == *harness => (
                 mode["mode"].as_str().expect("validated mode"),
                 "tool",

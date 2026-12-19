@@ -49,6 +49,21 @@ Item {
   property string permissionMode: "permission"
   property bool permissionModePending: false
   property bool startingAgent: false
+  required property var readiness
+  // A prompt is waiting to learn whether its harness is signed in.
+  property bool awaitingReadiness: false
+  property bool signInRequested: false
+  // Sign-in already opened for the prompt being sent. A harness that refuses it
+  // again must not reopen the terminal by itself.
+  property bool signInTried: false
+  property bool signInAfterExit: false
+  // The composer text and transcript position of the prompt being answered.
+  property var activePrompt: null
+  // An ordinary window needs the screen, so the overlay must not cover it.
+  readonly property bool steppedAside: settingsOpen || (signInRequested && readiness.signingIn)
+  // The transcript holds turns from a session the next agent cannot recall.
+  property bool memoryLost: false
+  property bool submitAfterExit: false
   property var startupDraft: null
   property int attachmentRevision: 0
   onImageAttachmentsChanged: attachmentRevision++
@@ -188,7 +203,11 @@ Item {
     menuIndex = -1
   }
   onSettingsOpenChanged: {
-    if (!settingsOpen && opened && !pinned)
+    if (!settingsOpen && opened && !agent.running && !startingAgent)
+      agentPreferences.request(["show", "ask"])
+  }
+  onSteppedAsideChanged: {
+    if (!steppedAside && opened && !pinned)
       Qt.callLater(function() { prompt.forceActiveFocus() })
   }
 
@@ -298,6 +317,13 @@ Item {
     agentPreferences.running = false
     startupDraft = null
     startingAgent = false
+    awaitingReadiness = false
+    signInRequested = false
+    signInTried = false
+    signInAfterExit = false
+    activePrompt = null
+    submitAfterExit = false
+    memoryLost = false
     clipboard.running = false
     keyboardVelocityY = 0
     keyboardCoast.stop()
@@ -428,7 +454,12 @@ Item {
   }
 
   function retryOriginal(id) {
-    if (waiting || sessionLost || permissionModePending || !bridgeReady || !agent.running) return
+    if (waiting || startingAgent || permissionModePending) return
+    if (!agent.running) {
+      beginAgent({ retryId: id })
+      return
+    }
+    if (sessionLost || !bridgeReady) return
     for (var i = 0; i < failedImageDrafts.length; i++) {
       var original = failedImageDrafts[i]
       if (original.id !== id) continue
@@ -1329,20 +1360,22 @@ Item {
       root.agentName = result.harness.value || ""
       root.modelName = result.model.value || ""
       root.permissionMode = result.permission.value === "yolo" ? "yolo" : "permission"
-      if (!root.startingAgent) return
+      if (!root.startingAgent) {
+        // Learn this before the first prompt. A harness already found ready is
+        // not asked again; if its login lapses, the session itself says so.
+        // An open sign-in terminal is followed by its own check.
+        if (!root.readiness.signingIn
+            && (root.readiness.harness !== root.agentName || root.readiness.status !== "ready"))
+          root.readiness.check(root.agentName)
+        return
+      }
       if (!root.agentName) {
         root.startingAgent = false
         root.startupDraft = null
         root.statusText = "Choose a harness in Settings (Ctrl+,), then submit again."
         return
       }
-      root.sessionLost = false
-      root.permissionModePending = false
-      root.steeringSupported = false
-      root.steeringPending = false
-      root.statusText = "Starting agent…"
-      root.sessionRestartRequested()
-      agent.running = true
+      root.awaitReadiness()
     }
     onFailed: function(message) {
       if (!root.opened) return
@@ -1376,20 +1409,94 @@ Item {
     permissionPreference.request(args)
   }
 
-  function beginAgent(sendDraft) {
+  Connections {
+    target: root.readiness
+    function onChecked() {
+      if (root.awaitingReadiness && root.readiness.harness === root.agentName)
+        root.readinessKnown()
+    }
+  }
+
+  function awaitReadiness() {
+    awaitingReadiness = true
+    if (readiness.harness === agentName) {
+      if (readiness.rejected || readiness.signingIn) {
+        requestSignIn()
+        return
+      }
+      if (readiness.status === "ready") {
+        readinessKnown()
+        return
+      }
+      if (readiness.status === "checking") {
+        statusText = readiness.message
+        return
+      }
+    }
+    readiness.check(agentName)
+    statusText = readiness.message
+  }
+
+  function readinessKnown() {
+    if (readiness.status === "signed-out") {
+      // Another window may have asked for this check while the terminal is open.
+      if (!signInRequested || readiness.signingIn) {
+        requestSignIn()
+        return
+      }
+      // The terminal closed without a login. Keep the draft; the notice below
+      // the conversation says what is missing.
+      signInRequested = false
+      awaitingReadiness = false
+      startingAgent = false
+      startupDraft = null
+      statusText = ""
+      return
+    }
+    // The bridge reports a missing or broken harness with its own detail.
+    signInRequested = false
+    awaitingReadiness = false
+    launchAgent()
+  }
+
+  function requestSignIn() {
+    signInRequested = true
+    signInTried = true
+    if (awaitingReadiness) statusText = "Finish signing in, in the terminal…"
+    readiness.signIn()
+  }
+
+  function launchAgent() {
+    sessionLost = false
+    permissionModePending = false
+    steeringSupported = false
+    steeringPending = false
+    statusText = "Starting agent…"
+    sessionRestartRequested()
+    agent.running = true
+  }
+
+  function beginAgent(draft) {
     if (startingAgent || permissionPreference.running) return
     startingAgent = true
-    startupDraft = sendDraft ? { text: prompt.text, attachmentRevision: attachmentRevision } : null
+    signInRequested = false
+    signInTried = false
+    startupDraft = draft
     statusText = "Reading agent settings…"
     agentPreferences.request(["show", "ask"])
   }
 
   function submit() {
     var text = prompt.text.trim()
-    if (sessionLost || startingAgent || permissionModePending) return
+    if (startingAgent || permissionModePending) return
     if (text === "" && imageAttachments.length === 0) return
     if (!agent.running) {
-      beginAgent(true)
+      beginAgent({ text: prompt.text, attachmentRevision: attachmentRevision })
+      return
+    }
+    if (sessionLost) {
+      // The lost session's process is still closing.
+      submitAfterExit = true
       return
     }
     if (waiting) {
@@ -1420,6 +1527,7 @@ Item {
     var followTail = isAtEnd()
     waiting = true
     statusText = "Thinking…"
+    activePrompt = { text: clearComposer ? prompt.text : text, index: messages.count }
     if (clearComposer) prompt.text = ""
     messages.append({ role: "You", body: text || "Image attached" })
     var promptIndex = messages.count - 1
@@ -1433,6 +1541,26 @@ Item {
     messages.append({ role: root.agentName === "claude" ? "Claude" : "Codex", body: "" })
     if (followTail) Qt.callLater(function() { root.anchorPrompt(promptIndex) })
     agent.write(JSON.stringify({ type: "prompt", text: text, images: images }) + "\n")
+  }
+
+  // The harness refused its login before answering. Take the prompt back so it
+  // can be sent after sign-in, and return what the next session should send.
+  function takeBackPrompt() {
+    if (!activeImageDraft)
+      activeImageDraft = { id: ++imageDraftSequence, text: activePrompt.text, images: [] }
+    var id = activeImageDraft.id
+    var index = activePrompt.index
+    if (activeReply === index + 1 && messages.get(activeReply).body === "") {
+      messages.remove(index, 2)
+      var retained = Object.assign({}, transcriptImages)
+      delete retained[index]
+      transcriptImages = retained
+      anchorActive = false
+    }
+    finishImagePrompt(false)
+    if (failedImageDrafts.some(function(draft) { return draft.id === id }))
+      return { retryId: id }
+    return { text: prompt.text, attachmentRevision: attachmentRevision }
   }
 
   function setPermissionMode(mode) {
@@ -1512,6 +1640,15 @@ Item {
         var draft = startupDraft
         startupDraft = null
         startingAgent = false
+        if (memoryLost) {
+          memoryLost = false
+          if (messages.get(messages.count - 1).role !== "Note") messages.append({ role: "Note",
+            body: "*This is a new session. The agent does not remember the conversation above.*" })
+        }
+        if (draft && draft.retryId !== undefined) {
+          retryOriginal(draft.retryId)
+          return
+        }
         // Startup failure must not clear the draft. If the composer changed
         // during startup, let the user submit its new contents explicitly.
         if (draft && draft.text === prompt.text && draft.attachmentRevision === attachmentRevision)
@@ -1523,6 +1660,7 @@ Item {
         var incompleteImageReply = activeImageDraft && event.stopReason
           && event.stopReason !== "end_turn"
         finishImagePrompt(!incompleteImageReply)
+        signInTried = false
         waiting = false
         steeringPending = false
         statusText = incompleteImageReply
@@ -1571,25 +1709,34 @@ Item {
         statusText = String(event.message || "Agent error")
         Qt.callLater(function() { prompt.forceActiveFocus() })
       } else if (event.type === "fatal") {
+        var signInRequired = event.signInRequired === true
+        var heldDraft = signInRequired && waiting ? takeBackPrompt() : startupDraft
         finishImagePrompt(false)
         clearPermissions()
         bridgeReady = false
         startupDraft = null
         startingAgent = false
         sessionLost = true
+        memoryLost = messages.count > 0
+        permissionModePending = false
         waiting = false
         steeringPending = false
         activeReply = -1
         activeReplyMessageId = ""
         statusText = String(event.message || "Session lost")
+        if (signInRequired) {
+          readiness.reject(agentName, statusText)
+          statusText = ""
+          if (heldDraft && !signInTried) {
+            // Sign in once the refused session's process has closed.
+            startupDraft = heldDraft
+            startingAgent = true
+            signInAfterExit = true
+          }
+        }
         Qt.callLater(function() { prompt.forceActiveFocus() })
       }
     } catch (error) {}
-  }
-
-  function restartSession() {
-    if (!sessionLost || agent.running) return
-    beginAgent(false)
   }
 
   function answerPermission(allow) {
@@ -1640,14 +1787,26 @@ Item {
       if (!root.opened) return
       // A fatal bridge event carries the useful launch/session error. Do not
       // replace it with the generic process-exit fallback a moment later.
-      if (root.sessionLost) return
+      if (root.sessionLost) {
+        if (root.signInAfterExit) {
+          root.signInAfterExit = false
+          Qt.callLater(function() { if (root.startingAgent) root.awaitReadiness() })
+        } else if (root.submitAfterExit) {
+          root.submitAfterExit = false
+          Qt.callLater(root.submit)
+        }
+        return
+      }
       root.finishImagePrompt(false)
       root.startupDraft = null
       root.startingAgent = false
       root.waiting = false
+      root.steeringPending = false
+      root.permissionModePending = false
       root.activeReply = -1
       root.sessionLost = true
-      root.statusText = "The agent connection closed. Start a new session or choose another harness."
+      root.memoryLost = messages.count > 0
+      root.statusText = "The agent connection closed. Send a prompt to continue."
     }
     stdout: SplitParser { onRead: function(line) { root.handleAgentLine(line) } }
     stderr: SplitParser {
@@ -1660,9 +1819,9 @@ Item {
 
   PanelWindow {
     id: panel
-    // Steps aside while the settings window is open: an overlay would cover
-    // that ordinary window. It comes back, with its state, when settings close.
-    visible: root.opened && !root.pinned && !root.settingsOpen
+    // Steps aside while the settings or sign-in window is open: an overlay would
+    // cover that ordinary window. It comes back, with its state, when they close.
+    visible: root.opened && !root.pinned && !root.steppedAside
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     WlrLayershell.namespace: "gooarchy-ask"
@@ -1671,7 +1830,7 @@ Item {
     ShortcutFocus {
       id: panelFocus
       targetWindow: panel
-      wanted: !root.settingsOpen
+      wanted: !root.steppedAside
     }
     exclusionMode: ExclusionMode.Ignore
 
@@ -2037,11 +2196,13 @@ Item {
 
           Column {
             width: stack.width
-            visible: root.sessionLost
+            visible: !agent.running && !root.startingAgent && root.agentName !== ""
+              && root.readiness.harness === root.agentName
+              && ["signed-out", "missing", "unresponsive"].indexOf(root.readiness.status) >= 0
             spacing: Style.space(8)
             Text {
               width: parent.width
-              text: "Starting again keeps this text visible, but the agent will not remember the previous session."
+              text: root.readiness.message
               wrapMode: Text.Wrap
               color: root.foreground
               font.family: Style.font.family
@@ -2050,9 +2211,17 @@ Item {
             Row {
               spacing: Style.space(12)
               Button {
-                text: "Start new session"
-                enabled: !agent.running
-                onClicked: root.restartSession()
+                visible: root.readiness.status === "signed-out"
+                text: "Sign in…"
+                enabled: !root.readiness.signingIn
+                onClicked: root.requestSignIn()
+              }
+              Button {
+                text: "Check again"
+                onClicked: {
+                  root.readiness.check(root.agentName)
+                  prompt.forceActiveFocus()
+                }
               }
               Button {
                 text: "Settings…"
@@ -2081,7 +2250,7 @@ Item {
               Button {
                 visible: imageGroup.modelData.kind === "failed"
                 text: "Retry original"
-                enabled: !root.waiting && !root.sessionLost && root.bridgeReady && agent.running
+                enabled: !root.waiting && !root.startingAgent && (root.bridgeReady || !agent.running)
                 onClicked: root.retryOriginal(imageGroup.modelData.draft.id)
               }
               ListView {

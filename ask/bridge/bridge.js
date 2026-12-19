@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import { resolveHarness, resolveExecutable, resolveAdapter } from "./harness-policy.js";
-import { explainHarnessError, needsNewSession } from "./harness-errors.js";
+import { explainHarnessError, needsNewSession, needsSignIn } from "./harness-errors.js";
 import { agentModeFor } from "./permission-mode.js";
 import {
   ClientSideConnection,
@@ -41,8 +41,17 @@ async function applyAgentMode(mode) {
   if (!modeId)
     throw new Error("This adapter cannot enforce the selected permission mode. Choose a supported mode or harness in Settings (Ctrl+,).");
   if (sessionModes?.currentModeId === modeId) return;
-  await connection.setSessionMode({ sessionId, modeId });
-  sessionModes = { ...sessionModes, currentModeId: modeId };
+  const previous = sessionModes.currentModeId;
+  // An adapter that applied another mode reports it before it answers.
+  sessionModes.currentModeId = modeId;
+  try {
+    await connection.setSessionMode({ sessionId, modeId });
+  } catch (error) {
+    sessionModes.currentModeId = previous;
+    throw error;
+  }
+  if (sessionModes.currentModeId !== modeId)
+    throw new Error("The harness did not apply the selected permission mode. Choose another mode or harness in Settings (Ctrl+,).");
 }
 
 function emit(event) {
@@ -157,6 +166,9 @@ const client = {
     if (catalogOnly) return Promise.resolve();
     const update = params.update || {};
     switch (update.sessionUpdate) {
+      case "current_mode_update":
+        if (sessionModes) sessionModes.currentModeId = update.currentModeId;
+        break;
       case "agent_message_chunk": {
         const text = messageText(update.content);
         if (text) emit({ type: "text", text, messageId: update.messageId || "" });
@@ -343,7 +355,8 @@ function receiveInput(line) {
       .catch((error) => {
         turnRunning = false;
         const fatal = needsNewSession(error);
-        emit({ type: fatal ? "fatal" : "error", message: explainHarnessError(error, agentName) });
+        emit({ type: fatal ? "fatal" : "error", message: explainHarnessError(error, agentName),
+          signInRequired: needsSignIn(error) });
         if (fatal) shutdown().finally(() => process.exit(1));
       });
   } else if (message.type === "steer") {
@@ -399,6 +412,7 @@ start().then(() => {
   if (catalogOnly && !shuttingDown) return shutdown().finally(() => process.exit(0));
 }).catch((error) => {
   if (shuttingDown) return;
-  emit({ type: "fatal", message: explainHarnessError(error, agentName) });
+  emit({ type: "fatal", message: explainHarnessError(error, agentName),
+    signInRequired: needsSignIn(error) });
   return shutdown().finally(() => process.exit(1));
 }).finally(() => clearTimeout(catalogTimeout));

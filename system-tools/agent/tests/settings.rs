@@ -112,10 +112,16 @@ fn resolves_fields_independently_and_scopes_yolo_to_the_confirmed_harness() {
         "claude",
     ]);
     let inactive = profile.call(&["clear", "ask", "harness"]);
-    assert_eq!(inactive["model"]["value"], Value::Null);
-    assert_eq!(inactive["model"]["inactive"], true);
-    assert_eq!(inactive["permission"]["value"], "ask");
-    assert_eq!(inactive["permission"]["inactive"], true);
+    assert_eq!(inactive["model"]["value"], "codex-model");
+    assert_eq!(inactive["model"]["source"], "shared");
+    assert_eq!(
+        inactive["permission"],
+        json!({"value": "yolo", "source": "shared", "inactive": false})
+    );
+
+    let followed = profile.call(&["clear", "ask"]);
+    assert_eq!(followed, profile.call(&["show", "another-tool"]));
+    profile.rejected(&["clear", "default"]);
 
     let native = profile.call(&["set", "ask", "model", "native"]);
     assert_eq!(native["model"]["value"], Value::Null);

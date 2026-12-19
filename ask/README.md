@@ -5,13 +5,37 @@ apps. Type a name, then select a result with an arrow key or the pointer.
 Enter opens the selected result. When no result is selected, Enter sends the
 text to the agent.
 
-App search and paste work immediately. To send prompts, open Settings with
-**Ctrl+,**, choose Codex or Claude, and sign in to that harness from a terminal.
+App search and paste work immediately. Prompts are answered by Codex or Claude,
+using the login you already have for that command. The first-login setup asks
+which one to use and walks you through signing in. If it is not signed in when
+you send a prompt, Ask opens a terminal that runs its login command, keeps your
+prompt, and sends it once you are signed in.
+
+Ask starts an agent session with your first prompt. If that session is lost,
+send another prompt: Ask starts a new session, keeps the earlier text on screen,
+and notes that the agent does not remember it.
+
+Open Settings with **Ctrl+,** to choose the **Harness**:
+
+- **System default** follows the harness, model and permission mode shared by
+  participating Gooarchy tools. Use **Change system default…** to set them.
+- **Codex** or **Claude** applies to Ask alone, and shows its model, permission
+  and thinking settings.
+
+Settings also shows whether the harness is installed, signed in and responding,
+with **Sign in…** when it is not. The check runs `codex login status` or
+`claude auth status --json`, and never sends a prompt to a model. When Codex
+reports no login, Ask also asks `codex app-server` whether the configured
+provider needs one.
+
 The model picker shows the choices advertised by the selected harness's ACP
-adapter. Choose **System harness settings** to let the harness select its model.
+adapter. Choose **Codex’s own default** or **Claude’s own default** to let the
+harness select its model.
 If the adapter stops offering a saved model, Ask keeps the preference visible
 so you can replace it explicitly. The **Ask** and **YOLO** control switches
 permission modes for the current session and saves the choice for future sessions.
+That choice is Ask's own, so Settings then shows the harness by name instead of
+**System default**. Choose **System default** again to follow the shared settings.
 
 Claude requires a separately installed `claude-agent-acp` on PATH. Set
 `ASK_CLAUDE_ACP_COMMAND` to a JSON array of arguments if the adapter lives
@@ -21,13 +45,12 @@ executable. `ASK_CODEX_ACP_COMMAND` can select another Codex adapter.
 Use **Ctrl+V** to paste text, image bytes or copied local image files. Image
 prompts require a harness whose ACP adapter advertises image support.
 
-In **Ask settings**, use **Gooarchy defaults** to set the harness, model and
-permission mode shared by participating tools for your account. Ask can follow
-those defaults or override each field. Existing Ask agent choices stay with
-Ask on upgrade. Use **Use Gooarchy default** beside a field to follow the
-shared choice, or **No harness** to keep Ask as a launcher only.
+Existing Ask agent choices stay with Ask on upgrade. Choose **System default**
+to drop them all. To keep Ask as a launcher only, choose **No harness** under
+**Change system default…**.
 
-From a terminal, run `gooarchy agent --help` for the same settings. Shared
+From a terminal, run `gooarchy agent --help` for the same settings.
+`gooarchy agent clear ask` is the same as choosing **System default**. Shared
 settings and tool overrides live in `${XDG_CONFIG_HOME:-$HOME/.config}/gooarchy/agent.json`.
 The file carries preferences only. Sign-in remains with the selected system
 harness.
@@ -37,3 +60,9 @@ Change the shortcut in Scottland's `overrides.ini` under `[command]` by setting
 `binding_gooarchy_ask` to another key combination or to `none`. If another
 binding already uses Super+Space, it keeps the shortcut. Run `gooarchy-ask`
 to open Ask directly. Omarchy-adapter sessions keep their own shortcut setup.
+
+## Testing
+
+`tests/ask-harness-e2e.py` runs Ask, Settings and first-login in a private
+headless session with stand-in `codex`, `claude` and terminal commands. Run it
+on a test machine.

@@ -22,12 +22,21 @@ function executablePath(executable, path) {
   return "";
 }
 
+export function harnessName(agent) {
+  return agent === "codex" ? "Codex" : "Claude Code";
+}
+
+export function findExecutable(agent, env = process.env) {
+  const override = env[agent === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE"];
+  return executablePath(override || agent, env.PATH);
+}
+
 export function resolveExecutable(agent, env = process.env) {
   const override = env[agent === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE"];
-  const path = executablePath(override || agent, env.PATH);
+  const path = findExecutable(agent, env);
   if (path) return path;
 
-  const name = agent === "codex" ? "Codex" : "Claude Code";
+  const name = harnessName(agent);
   const reason = override ? "the configured executable is missing or not executable"
     : "it is not on the system PATH";
   throw new Error(`${name} could not be launched: ${reason}. Repair its installation or choose another harness in Settings (Ctrl+,).`);
