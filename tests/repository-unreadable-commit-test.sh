@@ -132,11 +132,11 @@ case ${1:-} in
     case $package in
       wayfire) version=0.12.0-1 ;;
       scottland)
-        printf 'Name : scottland\nVersion : 0.4.18.r1234.g0b9775b.wf0.12.0-9\nPackager : Gooarchy\nDepends On : wayfire=0.12.0\n'
+        printf 'Name : scottland\nVersion : 0.4.18.r1234.gd88969c.wf0.12.0-9\nPackager : Gooarchy\nDepends On : wayfire=0.12.0\n'
         exit 0
         ;;
       scottland-sunlight)
-        printf 'Name : scottland-sunlight\nVersion : %s\n' "${TEST_SUNLIGHT_VERSION:-0.4.18.r1234.g0b9775b.wf0.12.0-9}"
+        printf 'Name : scottland-sunlight\nVersion : %s\n' "${TEST_SUNLIGHT_VERSION:-0.4.18.r1234.gd88969c.wf0.12.0-9}"
         exit 0
         ;;
       cua-driver) version=0.1.0-1 ;;
@@ -233,7 +233,7 @@ export TEST_SOURCE_MANIFEST=$tmp/scottland-source/Cargo.toml
 : >"$TEST_BUILD_CALLS"
 : >"$GOOARCHY_INSTALL_LOG_FILE"
 
-if TEST_SUNLIGHT_VERSION=0.4.18.r1234.g0b9775b.wf0.11.0-9 \
+if TEST_SUNLIGHT_VERSION=0.4.18.r1234.gd88969c.wf0.11.0-9 \
   bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/repository.sh"' >"$tmp/mismatch.out" 2>&1; then
   echo "Installer accepted a mismatched Scottland Sunlight split." >&2
   exit 1
@@ -246,7 +246,7 @@ grep -Fq "Warning: the installer checkout's Git commit is unreadable; treating i
   "$GOOARCHY_STATE/reports.log"
 grep -Fqx 'GOOARCHY_CHECKOUT_COMMIT=unknown' "$GOOARCHY_STATE/repository-plan.sh"
 grep -Fqx 'GOOARCHY_BUILD_LOCAL_GOOARCHY=1' "$GOOARCHY_STATE/repository-plan.sh"
-grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.g0b9775b.wf0.12.0-9' \
+grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.gd88969c.wf0.12.0-9' \
   "$GOOARCHY_STATE/repository-plan.sh"
 
 bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/gooarchy.sh"' \
