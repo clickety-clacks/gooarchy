@@ -176,7 +176,6 @@ async function wlPaste(args, maxBuffer, encoding = "buffer", signal) {
 }
 
 export async function readClipboard(rawPolicy, { signal } = {}) {
-  const policy = normalizePolicy(rawPolicy);
   return decodeClipboardOffer({
     async listTypes() {
       const output = await wlPaste(["--list-types"], 64 * 1024, "utf8", signal);
@@ -187,5 +186,5 @@ export async function readClipboard(rawPolicy, { signal } = {}) {
     },
     readFile: (path) => readFile(path, { signal }),
     stat,
-  }, policy);
+  }, rawPolicy);
 }
