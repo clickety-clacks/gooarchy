@@ -404,15 +404,10 @@ mod tests {
     fn root_boot_options_detect_explicit_subvolume_selection() {
         assert!(has_subvolume_option("rw,subvol=@,compress=zstd"));
         assert!(has_subvolume_option("rootflags=subvolid=256"));
-        assert!(!has_subvolume_option("rw,compress=zstd,ssd"));
-    }
-
-    #[test]
-    fn root_boot_options_detect_rootflags_subvolume_selection() {
         assert!(has_subvolume_option("rootflags=subvol=@"));
-        assert!(has_subvolume_option("rootflags=subvolid=256"));
         assert!(has_subvolume_option("rootflags=compress=zstd,subvol=@"));
         assert!(has_subvolume_option("rootflags=compress=zstd,subvolid=256"));
+        assert!(!has_subvolume_option("rw,compress=zstd,ssd"));
     }
 
     #[test]

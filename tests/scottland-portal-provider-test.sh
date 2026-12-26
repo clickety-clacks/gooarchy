@@ -29,53 +29,10 @@ cat >"$tmp/bin/pacman" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$PORTAL_TEST_CALLS"
-state=$PORTAL_TEST_INSTALLED
-find_package() {
-  local row
-  row=$(awk -F '\t' -v name="$1" '$1 == name { print; exit }' "$state")
-  if [[ -n $row ]]; then
-    printf '%s\n' "$row"
-    return 0
-  fi
-  # pacman -Q NAME resolves a package's Provides entry and reports the real package.
-  awk -F '\t' -v name="$1" '{
-    count = split($4, provided, ",")
-    for (i = 1; i <= count; i++) {
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", provided[i])
-      if (provided[i] == name) { print; exit }
-    }
-  }' "$state"
-}
+state=$TEST_INSTALLED_PACKAGES
 repo_version=$PORTAL_TEST_REPO_VERSION
 case $1 in
-  -Qq)
-    if (($# > 1)); then
-      row=$(find_package "$2")
-      [[ -n $row ]] || exit 1
-      printf '%s\n' "${row%%$'\t'*}"
-    else
-      cut -f1 "$state"
-    fi
-    ;;
-  -Q)
-    row=$(find_package "$2")
-    [[ -n $row ]] || exit 1
-    IFS=$'\t' read -r name version origin <<<"$row"
-    printf '%s %s\n' "$name" "$version"
-    ;;
-  -Qi)
-    row=$(find_package "$2")
-    [[ -n $row ]] || exit 1
-    IFS=$'\t' read -r name version origin provides <<<"$row"
-    case $origin in
-      gooarchy) packager=Gooarchy; validated='Signature' ;;
-      arch) packager='Arch Linux'; validated='Signature' ;;
-      local) packager='Local build'; validated='Unknown' ;;
-      *) exit 2 ;;
-    esac
-    printf 'Name            : %s\nVersion         : %s\nPackager        : %s\nValidated By    : %s\n' \
-      "$name" "$version" "$packager" "$validated"
-    ;;
+  -Qq | -Q | -Qi) exec bash "$TEST_QUERY_FIXTURE" "$@" ;;
   -Si)
     printf 'Name            : %s\nVersion         : %s\n' \
       "${2#gooarchy/}" "$repo_version"
@@ -123,6 +80,7 @@ EOF
 chmod +x "$tmp/bin/makepkg" "$tmp/bin/sudo" "$tmp/bin/pacman"
 
 export PATH="$tmp/bin:$PATH"
+export TEST_QUERY_FIXTURE="$repo_root/tests/fixtures/pacman-query.sh"
 export PORTAL_TEST_CALLS="$tmp/pacman-calls.log"
 export PORTAL_TEST_REPO_VERSION=0.8.4.gooarchy.1-1
 
@@ -139,22 +97,22 @@ run_consumer() {
   : >"$tmp/install.log"
   : >"$PORTAL_TEST_CALLS"
   shift
-  printf '%b\n' "$@" >"$PORTAL_TEST_INSTALLED"
+  printf '%b\n' "$@" >"$TEST_INSTALLED_PACKAGES"
   export GOOARCHY_BUILD="$tmp/build/$label"
   export GOOARCHY_STATE="$tmp/state/$label"
   export GOOARCHY_INSTALL_LOG_FILE="$tmp/install.log"
   mkdir -p "$GOOARCHY_BUILD" "$GOOARCHY_STATE"
   local portal_installed=0 portal_repository_copy=0 portal_version=
   local arch_installed=0 arch_version=
-  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" { found=1 } END { exit !found }' "$PORTAL_TEST_INSTALLED"; then
+  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" { found=1 } END { exit !found }' "$TEST_INSTALLED_PACKAGES"; then
     portal_installed=1
-    portal_version=$(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$PORTAL_TEST_INSTALLED")
-    [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$PORTAL_TEST_INSTALLED") == gooarchy ]] &&
+    portal_version=$(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$TEST_INSTALLED_PACKAGES")
+    [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$TEST_INSTALLED_PACKAGES") == gooarchy ]] &&
       portal_repository_copy=1
   fi
-  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr" { found=1 } END { exit !found }' "$PORTAL_TEST_INSTALLED"; then
+  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr" { found=1 } END { exit !found }' "$TEST_INSTALLED_PACKAGES"; then
     arch_installed=1
-    arch_version=$(awk -F '\t' '$1 == "xdg-desktop-portal-wlr" {print $2}' "$PORTAL_TEST_INSTALLED")
+    arch_version=$(awk -F '\t' '$1 == "xdg-desktop-portal-wlr" {print $2}' "$TEST_INSTALLED_PACKAGES")
   fi
   cat >"$GOOARCHY_STATE/repository-plan.sh" <<EOF
 GOOARCHY_REPOSITORY_PACKAGER=Gooarchy
@@ -164,20 +122,20 @@ GOOARCHY_PREVIOUS_PORTAL_VERSION=$portal_version
 GOOARCHY_PREVIOUS_ARCH_PORTAL_INSTALLED=$arch_installed
 GOOARCHY_PREVIOUS_ARCH_PORTAL_VERSION=$arch_version
 EOF
-  export PORTAL_TEST_INSTALLED="$tmp/installed.tsv"
+  export TEST_INSTALLED_PACKAGES="$tmp/installed.tsv"
   bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/xdg-desktop-portal-wlr.sh"' \
     bash >"$tmp/$label.out" 2>&1 || {
       cat "$tmp/$label.out" >&2
       return 1
     }
-  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr" { found=1 } END { exit !found }' "$PORTAL_TEST_INSTALLED"; then
+  if awk -F '\t' '$1 == "xdg-desktop-portal-wlr" { found=1 } END { exit !found }' "$TEST_INSTALLED_PACKAGES"; then
     echo 'Arch portal package remains installed beside Gooarchy provider' >&2
     return 1
   fi
-  awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" { found=1 } END { exit !found }' "$PORTAL_TEST_INSTALLED"
-  [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$PORTAL_TEST_INSTALLED") == \
+  awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" { found=1 } END { exit !found }' "$TEST_INSTALLED_PACKAGES"
+  [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$TEST_INSTALLED_PACKAGES") == \
     "$PORTAL_TEST_REPO_VERSION" ]]
-  [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$PORTAL_TEST_INSTALLED") == gooarchy ]]
+  [[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$TEST_INSTALLED_PACKAGES") == gooarchy ]]
   if [[ ${EXPECT_INSTALL:-0} == 1 ]]; then
     grep -q -- '-U ' "$PORTAL_TEST_CALLS"
   else
@@ -200,7 +158,7 @@ local_install_version() {
 }
 
 export GOOARCHY_INSTALL="$repo_root/install"
-export PORTAL_TEST_INSTALLED="$tmp/installed.tsv"
+export TEST_INSTALLED_PACKAGES="$tmp/installed.tsv"
 
 # R21(a): a fresh setup obtains the signed repository package without a local makepkg build.
 export EXPECT_INSTALL=1
@@ -244,7 +202,7 @@ unset EXPECT_INSTALL
 # R22: after the ordinary repository upgrade advances an already signed copy, the consumer stays
 # on that exact version without downloading or rebuilding a second copy.
 export PORTAL_TEST_REPO_VERSION=0.8.4.gooarchy.2-1
-printf '%s\t%s\tgooarchy\txdg-desktop-portal-wlr\n' xdg-desktop-portal-wlr-gooarchy 0.8.4.gooarchy.2-1 >"$PORTAL_TEST_INSTALLED"
+printf '%s\t%s\tgooarchy\txdg-desktop-portal-wlr\n' xdg-desktop-portal-wlr-gooarchy 0.8.4.gooarchy.2-1 >"$TEST_INSTALLED_PACKAGES"
 # repository.sh captured the prior installed version before pacman -Syu; the state above is the
 # package after that normal upgrade.
 export GOOARCHY_BUILD="$tmp/build/repository-upgrade"
@@ -264,9 +222,9 @@ bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/xdg-desktop-portal-
   bash >"$tmp/repository-upgrade.out" 2>&1
 grep -Fq 'from 0.8.4.gooarchy.1-1 to 0.8.4.gooarchy.2-1 through the repository upgrade' \
   "$tmp/repository-upgrade.out"
-[[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$PORTAL_TEST_INSTALLED") == \
+[[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $2}' "$TEST_INSTALLED_PACKAGES") == \
   "$PORTAL_TEST_REPO_VERSION" ]]
-[[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$PORTAL_TEST_INSTALLED") == gooarchy ]]
+[[ $(awk -F '\t' '$1 == "xdg-desktop-portal-wlr-gooarchy" {print $3}' "$TEST_INSTALLED_PACKAGES") == gooarchy ]]
 assert_no_match '-U ' "$PORTAL_TEST_CALLS" 'repository-upgrade pacman install call'
 assert_no_match '-Sw ' "$PORTAL_TEST_CALLS" 'repository-upgrade package download'
 

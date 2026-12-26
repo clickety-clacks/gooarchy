@@ -1,0 +1,57 @@
+name: Ask clipboard E2E
+
+on:
+  pull_request:
+    paths:
+      - ask/**
+      - tests/ask-harness-e2e.py
+      - system-tools/agent/**
+      - system-tools/common/**
+      - system-tools/Cargo.*
+      - .github/workflows/ask-e2e.yml
+
+permissions:
+  contents: read
+
+jobs:
+  clipboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Build the Arch clipboard fixture
+        run: |
+          docker build --pull -t ask-clipboard - <<'DOCKER'
+          FROM archlinux:base-devel
+          RUN pacman -Syu --noconfirm --needed \
+                archlinux-keyring git mesa nodejs npm python-pyqt6 qt6-declarative \
+                qt6-svg qt6-wayland quickshell rust ttf-dejavu wayfire wl-clipboard
+          DOCKER
+
+      - name: Exercise Ctrl+V in headless Wayfire
+        shell: bash
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/ask-clipboard"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/revision.txt"
+          docker image inspect --format '{{.Id}}' ask-clipboard > "$out/image.txt"
+          docker run --rm --init --user "$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" -w /src -v "$out:/evidence" \
+            -e HOME=/tmp/ask-home -e ASK_CLIPBOARD_EVIDENCE=/evidence ask-clipboard \
+            bash -ec '
+              mkdir -p "$HOME"
+              pacman -Q wayfire quickshell python-pyqt6 qt6-wayland wl-clipboard > /evidence/packages.txt
+              exec tests/ask-harness-e2e.py -v \
+                AskHarness.test_clipboard_screenshot_beats_text \
+                AskHarness.test_clipboard_file_uris_beat_text_and_keep_order
+            ' 2>&1 | tee "$out/journey.log"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ask-clipboard-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/ask-clipboard/

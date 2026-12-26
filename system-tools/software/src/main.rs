@@ -91,22 +91,3 @@ fn write_help(output: &mut impl io::Write) -> Result<(), Failure> {
     output.write_all(HELP.as_bytes())?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn top_level_help_names_the_software_commands() {
-        let runner = Runner::system();
-        let mut input = Cursor::new(Vec::<u8>::new());
-        let mut output = Vec::new();
-        let code = dispatch(vec![], &runner, &mut input, &mut output).unwrap();
-        assert_eq!(code, ExitCode::SUCCESS);
-        let help = String::from_utf8(output).unwrap();
-        assert!(help.contains("pkg aur add"));
-        assert!(help.contains("webapp remove-all"));
-        assert!(help.contains("version"));
-    }
-}

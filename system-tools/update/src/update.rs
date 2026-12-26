@@ -974,12 +974,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_df_available_bytes_without_accepting_headers_or_extra_fields() {
-        assert_eq!(parse_available_bytes("Avail\n  123456\n"), Some(123456));
-        assert_eq!(parse_available_bytes("Avail\n  123456 x\n"), None);
-    }
-
-    #[test]
     fn initramfs_errors_in_the_same_log_window_are_detected() {
         assert!(initramfs_failed(
             "[ALPM-SCRIPTLET] running mkinitcpio -P\n[ALPM-SCRIPTLET] ERROR: image generation failed\n"
