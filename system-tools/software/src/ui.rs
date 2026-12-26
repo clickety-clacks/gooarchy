@@ -1,5 +1,5 @@
 use common::Failure;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufWriter, Write};
 
 pub fn usage(message: impl Into<String>) -> Failure {
     Failure::with_code(2, message)
@@ -24,10 +24,11 @@ pub fn pick(
     multi: bool,
     question: &str,
 ) -> Result<Vec<String>, Failure> {
+    let mut menu = BufWriter::new(output);
     for (index, (_, label)) in choices.iter().enumerate() {
-        writeln!(output, "{}. {label}", index + 1)?;
+        writeln!(menu, "{}. {label}", index + 1)?;
     }
-    let answer = prompt(input, output, question)?;
+    let answer = prompt(input, &mut menu, question)?;
     if answer.is_empty() || answer == "0" {
         return Ok(Vec::new());
     }
@@ -40,21 +41,17 @@ pub fn pick(
         let number = part
             .parse::<usize>()
             .map_err(|_| usage("choose listed numbers, or press Enter to cancel"))?;
+        let index = number
+            .checked_sub(1)
+            .ok_or_else(|| usage("choice numbers start at 1"))?;
         let choice = choices
-            .get(
-                number
-                    .checked_sub(1)
-                    .ok_or_else(|| usage("choice numbers start at 1"))?,
-            )
+            .get(index)
             .ok_or_else(|| usage("choice number is not in the list"))?;
-        if !selected.iter().any(|item| item == &choice.0) {
+        if !selected.contains(&choice.0) {
             selected.push(choice.0.clone());
         }
     }
-    if selected.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !multi && selected.len() != 1 {
+    if !multi && selected.len() > 1 {
         return Err(usage("choose one number"));
     }
     Ok(selected)
