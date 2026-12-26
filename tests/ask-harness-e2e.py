@@ -149,6 +149,12 @@ IpcHandler {
     return String(view.contentY)
   }
 
+  function scrollPastBottom(): string {
+    // ListView refines its size estimate when new delegates become visible.
+    // Capture the bound for this event while the current layout is in effect.
+    const limit = view.originY + Math.max(0, view.contentHeight - view.height)
+    return JSON.stringify({ limit, y: Number(stroke(-100000)) })
+  }
   function releaseBeforeTailUpdate(): string {
     stroke(-16)
     input.wheel(view, Qt.point(0, -8), Qt.point(0, -8), Qt.ScrollUpdate)
@@ -582,8 +588,8 @@ createInterface({input: process.stdin}).on('line', line => {
                        "the scrollable results and their shortcut labels")
                 scroll("addHeader")
                 expect(lambda s: abs(s["min"]) > 1, "a nonzero list origin")
-                bottom = float(scroll("stroke", -100000))
-                self.assertAlmostEqual(bottom, state()["max"], delta=1)
+                bottom = json.loads(scroll("scrollPastBottom"))
+                self.assertAlmostEqual(bottom["y"], bottom["limit"], delta=1)
                 top = start_at_top()
                 if kind == "files":
                     selected_at = float(scroll("selectBeforeRelease"))
