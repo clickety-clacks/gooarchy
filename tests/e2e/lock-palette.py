@@ -22,7 +22,8 @@ assert subprocess.check_output(['git', '-C', str(flavorings), 'rev-parse', 'HEAD
 with tempfile.TemporaryDirectory(prefix='lock-palette-') as temporary:
     scratch = Path(temporary)
     workspace = scratch / 'system-tools'
-    shutil.copytree(root / 'system-tools', workspace, ignore=lambda directory, names: {'target'} if Path(directory) == root / 'system-tools' else set())
+    shutil.copytree(root / 'system-tools', workspace, ignore=lambda directory, names: {'target', 'vendor'} if Path(directory) == root / 'system-tools' else set())
+    (workspace / 'vendor').symlink_to(root / 'system-tools/vendor', target_is_directory=True)
     # The source-version build script reads Git from the workspace parent.
     git_dir = subprocess.check_output(
         ['git', '-C', str(root), 'rev-parse', '--absolute-git-dir'], text=True).strip()
