@@ -25,10 +25,13 @@ def check_revision_rebuilds(root, temporary, environment):
     # A private repository lets us move HEAD without touching the caller's refs.
     repository = temporary / "repository.git"
     checkout = temporary / "checkout"
-    subprocess.run(["git", "clone", "--bare", str(root), str(repository)], check=True)
+    subprocess.run(["git", "init", "--bare", str(repository)], check=True)
     subprocess.run(
-        ["git", "-C", str(repository), "worktree", "add", "-b", "revision-test",
-         str(checkout), "HEAD"], check=True,
+        ["git", "-C", str(repository), "fetch", "--depth=1", str(root),
+         "HEAD:refs/heads/revision-test"], check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repository), "worktree", "add", str(checkout), "revision-test"], check=True,
     )
 
     def git(*args):
@@ -57,11 +60,14 @@ def check_revision_rebuilds(root, temporary, environment):
         if f"Gooarchy: not installed (commit {commit})" not in software.splitlines():
             raise SystemExit(f"gooarchy-software version expected {commit}, got {software!r}")
 
+    def advance(message):
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", message)
+
     git("pack-refs", "--all")
     check_versions()
     for message in ("advance packed branch", "advance loose branch"):
-        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-            "commit", "--allow-empty", "-m", message)
+        advance(message)
         build("gooarchy-common")
         check_versions()
     git("checkout", "--detach", "HEAD~2")
@@ -70,9 +76,16 @@ def check_revision_rebuilds(root, temporary, environment):
     # Git branch names on Linux can contain arbitrary non-UTF-8 bytes.
     git("switch", "-q", "-c", b"revision-\xff")
     check_versions()
-    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-        "commit", "-q", "--allow-empty", "-m", "advance non-UTF-8 branch")
+    advance("advance non-UTF-8 branch")
     build("gooarchy-common")
+    check_versions()
+    # A truncated HEAD path would watch the existing sibling and miss the commit.
+    (temporary / "two").mkdir()
+    checkout = temporary / "two\nlines"
+    subprocess.run(["git", "clone", "--no-checkout", str(repository), str(checkout)], check=True)
+    git("switch", "--detach", "origin/revision-test")
+    check_versions()
+    advance("advance detached HEAD in newline path")
     check_versions()
 
 
@@ -154,7 +167,7 @@ def main() -> None:
         if call_log.exists() and call_log.read_text(encoding="utf-8"):
             raise SystemExit("a --version command invoked a guarded external command")
 
-        environment["CARGO_TARGET_DIR"] = str(target.parent.resolve())
+        environment["CARGO_TARGET_DIR"] = str(temporary_path / "revision-target")
         check_revision_rebuilds(root, temporary_path, environment)
 
     print("all system-tool --version commands report the exact source commit")
