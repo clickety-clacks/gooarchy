@@ -8,6 +8,7 @@ const policy = {
   maxTotalBytes: 64,
 };
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 1]);
 
 function offer(types, values = {}, files = {}) {
   return {
@@ -17,6 +18,25 @@ function offer(types, values = {}, files = {}) {
     async stat(path) { return { size: files[path].length }; },
   };
 }
+
+test("browser or screenshot image data wins over text alternatives", async () => {
+  const result = await decodeClipboardOffer(offer(
+    ["text/html", "image/png", "text/plain;charset=utf-8"],
+    { "image/png": png, "text/plain;charset=utf-8": "fallback" }), policy);
+  assert.equal(result.kind, "images");
+  assert.equal(result.source, "data");
+  assert.equal(result.images[0].data, png.toString("base64"));
+});
+
+test("copied image files win over their URI-list text", async () => {
+  const result = await decodeClipboardOffer(offer(
+    ["text/uri-list", "text/plain"],
+    { "text/uri-list": "file:///tmp/first.png\nfile:///tmp/second.jpg" },
+    { "/tmp/first.png": png, "/tmp/second.jpg": jpeg }), policy);
+  assert.equal(result.kind, "images");
+  assert.equal(result.source, "files");
+  assert.deepEqual(result.images.map((image) => image.name), ["first.png", "second.jpg"]);
+});
 
 test("per-image and aggregate limits report the exceeded boundary", async () => {
   await assert.rejects(decodeClipboardOffer(offer(
