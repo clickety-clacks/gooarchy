@@ -96,6 +96,28 @@ sed -nE \
 diff -u <(printf '%s\n' "test-alpha $shared; $extra" "test-beta $shared" "unknown $retired") \
   "$work/actual" || fail 'post-hook diagnostic lists differ'
 
+# A package hook can leave a directory where an image should be.
+work=$root/directory
+mkdir "$work"
+cat >"$work/test-alpha.preset" <<PRESET
+PRESETS=(boot)
+boot_image="$work/boot.img"
+PRESET
+echo 'prior boot bytes' >"$work/boot.img"
+directory_hook() {
+  rm -- "$work/boot.img"
+  mkdir "$work/boot.img"
+  echo 'hook output' >"$work/boot.img/marker"
+}
+status=0
+( nvidia_run_pacman_transaction directory_hook ) >"$work/run.log" 2>&1 || status=$?
+[[ $status == 1 ]] || fail "expected directory collision to fail the transaction (status $status)"
+grep -Fq 'could not restore every pre-transaction image' "$work/run.log" || fail 'directory collision did not report restore failure'
+copies=("$work"/.gooarchy-nvidia-preserve.*/boot.img)
+[[ ${#copies[@]} == 1 ]] && cmp -s <(echo 'prior boot bytes') "${copies[0]}" || fail 'directory collision lost the backup bytes'
+cmp -s <(echo 'hook output') "$work/boot.img/marker" || fail 'restore changed the directory contents'
+[[ ! -e $work/boot.img/boot.img ]] || fail 'restore moved the backup inside the directory'
+
 # Run through the covered install path or uncovered repair path. Both must select rescue
 # exactly once for its image and UKI, skip the sound entry, and then select default.
 covered_install() {
