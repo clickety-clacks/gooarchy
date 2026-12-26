@@ -24,21 +24,28 @@ function run(executable, args) {
 
 // "codex login status" only looks for an OpenAI login. A configured provider
 // may not need one, so ask the same question the ACP adapter asks before a session.
-function codexNeedsLogin(executable) {
+function codexAccountStatus(executable) {
   return new Promise((resolve) => {
     const child = spawn(executable, ["app-server"], { stdio: ["pipe", "pipe", "ignore"], timeout: replyTimeout, killSignal: "SIGKILL" });
     const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.stdin.on("error", () => {});
-    child.on("error", () => resolve(true));
-    child.on("close", () => resolve(true));
+    child.on("error", () => resolve("unresponsive"));
+    child.on("close", () => resolve("unresponsive"));
     createInterface({ input: child.stdout }).on("line", (line) => {
       let reply;
       try { reply = JSON.parse(line); } catch { return; }
       if (reply.id === 1) {
+        if (reply.error) {
+          resolve("unresponsive");
+          child.kill();
+          return;
+        }
         send({ method: "initialized" });
         send({ id: 2, method: "account/read", params: { refreshToken: false } });
       } else if (reply.id === 2) {
-        resolve(!reply.result || (reply.result.requiresOpenaiAuth && !reply.result.account));
+        // A failed account read is not evidence that the user needs to sign in.
+        resolve(!reply.result ? "unresponsive"
+          : reply.result.requiresOpenaiAuth && !reply.result.account ? "signed-out" : "ready");
         child.kill();
       }
     });
@@ -52,7 +59,7 @@ async function codexStatus(executable) {
   if (!/not logged in/i.test(result.stdout + result.stderr)) return "unresponsive";
   // With DEFAULT_AUTH_REQUEST the adapter signs itself in.
   if (process.env.DEFAULT_AUTH_REQUEST) return "ready";
-  return await codexNeedsLogin(executable) ? "signed-out" : "ready";
+  return codexAccountStatus(executable);
 }
 
 async function claudeStatus(executable) {
@@ -68,7 +75,8 @@ async function claudeStatus(executable) {
 
 async function readiness(harness) {
   const name = harnessName(harness);
-  if (!findExecutable(harness)) {
+  const executable = findExecutable(harness);
+  if (!executable) {
     // An explicit executable override has its own, more specific message.
     const override = process.env[harness === "codex" ? "CODEX_PATH" : "CLAUDE_CODE_EXECUTABLE"];
     if (override) resolveExecutable(harness);
@@ -77,7 +85,6 @@ async function readiness(harness) {
     return { status: "missing", message: `${name} is not installed. ${install}, then check again.` };
   }
   resolveAdapter(harness, dirname(fileURLToPath(import.meta.url)));
-  const executable = resolveExecutable(harness);
   const status = await (harness === "codex" ? codexStatus : claudeStatus)(executable);
   return { status, message: {
     ready: `${name} is installed, signed in and responding.`,
