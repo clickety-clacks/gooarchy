@@ -375,6 +375,19 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn parses_subvolume_ids_from_show_and_get_default_output() {
+        assert_eq!(
+            parse_subvolume_id("Name: @\nSubvolume ID: 256\n"),
+            Some(256)
+        );
+        assert_eq!(
+            parse_subvolume_id("ID 256 gen 500 top level 5 path @\n"),
+            Some(256)
+        );
+        assert_eq!(parse_subvolume_id("no subvolume\n"), None);
+    }
+
+    #[test]
     fn lists_only_gooarchy_snapshots_by_id_and_final_path_component() {
         let output = parse_snapshots(
             "ID 259 gen 700 top level 5 path @snapshots/gooarchy-update-123\n\

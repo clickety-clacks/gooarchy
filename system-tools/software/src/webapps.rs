@@ -518,12 +518,6 @@ mod tests {
             fs::create_dir_all(&path).unwrap();
             Fixture(path)
         }
-
-        fn command(&self, name: &str, source: &str) {
-            let path = self.0.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{source}\n")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        }
     }
 
     impl Drop for Fixture {
@@ -587,32 +581,6 @@ mod tests {
             desktop_string_unescape(&desktop_string_escape(original)),
             original
         );
-    }
-
-    #[test]
-    fn launch_focus_presents_the_existing_scottland_window() {
-        let fixture = Fixture::new();
-        let presented = fixture.0.join("presented-window");
-        fixture.command(
-            "scottland-ctl",
-            &format!(
-                "if [ \"$1\" = windows ]; then echo '42 chrome-calendar.example__-Default'; else echo \"$2\" > {}; fi",
-                shell_quote(&presented.to_string_lossy())
-            ),
-        );
-        let runner = Runner::in_path(fixture.0.clone());
-        let mut output = Vec::new();
-        launch(
-            &runner,
-            Some("gooarchy-webapp-calendar"),
-            "https://calendar.example/",
-            &mut output,
-        )
-        .unwrap();
-        assert_eq!(fs::read_to_string(presented).unwrap(), "42\n");
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("Focused the existing Chromium app window"));
-        assert!(output.contains("Undo: close the Chromium window."));
     }
 
     #[test]

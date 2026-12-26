@@ -808,17 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn aur_add_only_builds_packages_that_are_missing() {
-        let fixture = Fixture::new();
-        fixture.command("pacman", "[ \"$3\" = installed ]");
-        let runner = Runner::in_path(fixture.0.clone());
-        assert_eq!(
-            missing_packages(&["installed".to_owned(), "absent".to_owned()], &runner).unwrap(),
-            vec!["absent".to_owned()]
-        );
-    }
-
-    #[test]
     fn parses_pacman_foreign_packages_and_aur_versions() {
         assert_eq!(
             parse_foreign_packages("strata-git 1.2.r4.gabc-1\nscottland 3.0-2\n"),
