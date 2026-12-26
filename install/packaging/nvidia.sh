@@ -301,31 +301,32 @@ nvidia_headers_target() {
   return 1
 }
 
-nvidia_read_assignment() {
-  local file=$1 key=$2 line lhs value= matches=0 appended=0
+# Read scalar settings once per discovery. Appended or repeated assignments
+# cannot be resolved without evaluating the preset.
+nvidia_read_assignments() {
+  local file=$1 line key value
+  local -n result=$2
   while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line == *\#* ]] && line=${line%%\#*}
+    line=${line%%\#*}
     [[ $line == *=* ]] || continue
-    lhs=${line%%=*}
-    lhs=${lhs#"${lhs%%[![:space:]]*}"}
-    lhs=${lhs%"${lhs##*[![:space:]]}"}
-    if [[ $lhs == "$key+" ]]; then
-      appended=1
+    key=${line%%=*}
+    key=${key#"${key%%[![:space:]]*}"}
+    key=${key%"${key##*[![:space:]]}"}
+    case ${key%+} in
+      *_config|*_options|*_image|*_uki) ;;
+      *) continue ;;
+    esac
+    if [[ $key == *+ || ${result[$key]+seen} ]]; then
+      result[${key%+}]=__GOOARCHY_UNRESOLVED_ASSIGNMENT__
       continue
     fi
-    [[ $lhs == "$key" ]] || continue
-    ((matches += 1))
     value=${line#*=}
     value=${value#"${value%%[![:space:]]*}"}
     value=${value%"${value##*[![:space:]]}"}
     value=${value#\"}; value=${value%\"}
     value=${value#\'}; value=${value%\'}
+    result[$key]=$value
   done <"$file"
-  if ((appended || matches > 1)); then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_ASSIGNMENT__
-  elif ((matches == 1)); then
-    printf '%s\n' "$value"
-  fi
   return 0
 }
 
@@ -401,14 +402,15 @@ nvidia_preset_images() {
   NV_IMAGE_CONFIGS=()
   NV_IMAGES_UNRESOLVED=0
   if ! nvidia_preset_entries "$file"; then NV_IMAGES_UNRESOLVED=1; return; fi
-  local -A seen_images=()
+  local -A seen_images=() assignments=()
+  nvidia_read_assignments "$file" assignments
   for entry in "${NV_PRESET_ENTRIES[@]}"; do
     entry_image_count=0
-    config=$(nvidia_preset_config "$file" "$entry")
+    nvidia_resolve_preset_config "$entry" assignments config
     [[ $config != __GOOARCHY_UNRESOLVED_CONFIG__ ]] || { NV_IMAGES_UNRESOLVED=1; continue; }
     for suffix in image uki; do
       key=${entry}_${suffix}
-      value=$(nvidia_read_assignment "$file" "$key")
+      value=${assignments[$key]-}
       if [[ $value == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
         NV_IMAGES_UNRESOLVED=1
         continue
@@ -436,32 +438,22 @@ nvidia_preset_images() {
 }
 
 nvidia_preset_config() {
-  local file=$1 entry=${2:-${1##*/}} name config opts option_scan option_config=
-  entry=${entry%.preset}
-  name=${entry}_config
-  config=$(nvidia_read_assignment "$file" "$name")
-  if [[ $config == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  [[ -n $config ]] || config=$(nvidia_read_assignment "$file" ALL_config)
-  if [[ $config == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  opts=$(nvidia_read_assignment "$file" "${entry}_options")
-  if [[ $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  [[ -n $opts ]] || opts=$(nvidia_read_assignment "$file" ALL_options)
-  if [[ $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  if [[ $config == *'$'* || $config == *'`'* || $opts == *'$'* || $opts == *'`'* ||
+  local -A assignments=()
+  local resolved
+  nvidia_read_assignments "$1" assignments
+  nvidia_resolve_preset_config "${2:-${1##*/}}" assignments resolved
+  printf '%s\n' "$resolved"
+}
+
+nvidia_resolve_preset_config() {
+  local entry=${1%.preset} opts option_scan option_config=
+  local -n settings=$2 output=$3
+  output=${settings[${entry}_config]:-${settings[ALL_config]-}}
+  opts=${settings[${entry}_options]:-${settings[ALL_options]-}}
+  if [[ $output == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ || $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ||
+        $output == *'$'* || $output == *'`'* || $opts == *'$'* || $opts == *'`'* ||
         ( $opts == *'('* && $opts != *')'* ) ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
+    output=__GOOARCHY_UNRESOLVED_CONFIG__
     return 0
   fi
   option_scan=${opts//[()]/ }
@@ -472,11 +464,10 @@ nvidia_preset_config() {
   elif [[ $option_scan =~ (^|[[:space:]])(-c|--config)[[:space:]]+([^[:space:]]+) ]]; then
     option_config=${BASH_REMATCH[3]}
   elif [[ $option_scan =~ (^|[[:space:]])(-c|--config)([[:space:]]|$) ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
+    output=__GOOARCHY_UNRESOLVED_CONFIG__
     return 0
   fi
-  [[ -z $option_config ]] || config=$option_config
-  printf '%s\n' "$config"
+  [[ -z $option_config ]] || output=$option_config
 }
 
 nvidia_config_module_text() {
