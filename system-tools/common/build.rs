@@ -13,6 +13,7 @@ fn main() {
         }
     }
     let output = Command::new("git")
+        .current_dir("../..")
         .args(["rev-parse", "HEAD"])
         .output()
         .expect("git is required to identify the Gooarchy source commit");
