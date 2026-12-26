@@ -80,7 +80,7 @@ rm -rf -- "$tmp/source/.git/logs"
 tar -C "$tmp/source" -cf "$tmp/source.tar" .
 if [[ $profile == system-tools ]]; then
   "${setup[@]}" --archive "$tmp/source.tar" -- bash -c \
-    'export PATH="$HOME/.cargo/bin:$PATH"; exec tests/e2e/system-tools/run'
+    'export PATH="$HOME/.cargo/bin:$PATH"; printf "System Tools source %s\n" "$(git rev-parse HEAD)"; exec tests/e2e/system-tools/run'
   exit 0
 fi
 if [[ $profile == ask ]]; then
