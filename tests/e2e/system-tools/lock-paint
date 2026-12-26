@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Check the built lock client on Linux with bubblewrap, cc, pkg-config and Wayland dev tools.
+
+    (cd system-tools && cargo build --locked -p gooarchy-lock)
+    tests/e2e/system-tools/lock-paint system-tools/target/debug/gooarchy-lock
+"""
+import hashlib
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+
+
+# Initial default-palette frames from the lock client at 9388d57, using account "fixture".
+# Exercise both title scales, the clipped title/field, and the smallest opaque surface.
+GOLDEN = {
+    "1280x720": "762cfe5eb486204be7227a55018aef60f4474a3b66e157f8bdc21a00cd629ccd",
+    "1279x240": "f5737e7350043a085a5ab5cc32391ddba9a156c75f55614b9fe820741d37b64a",
+    "37x97": "c7c1c2f823b066e363174c8da5a0cc47b536c5374c3a4a56362541c020822660",
+    "1x1": "51cdcb4fdb352fcd9af64dbdc6d1672cc3f22d700413e4844c821dc98ffb7aba",
+}
+
+
+def check(binary, work):
+    protocols = subprocess.check_output(
+        ["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True
+    ).strip()
+    xml = Path(protocols) / "staging/ext-session-lock/ext-session-lock-v1.xml"
+    for mode, name in [("server-header", "session-lock.h"), ("private-code", "session-lock.c")]:
+        subprocess.run(["wayland-scanner", mode, xml, name], cwd=work, check=True)
+    flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "wayland-server"], text=True)
+    source = Path(__file__).resolve().with_name("lock-display.c")
+    subprocess.run(["cc", "-I.", source, "session-lock.c", "-o", "display", *flags.split()],
+                   cwd=work, check=True)
+
+    passwd = work / "passwd"
+    passwd.write_text("fixture:x:0:0::/tmp:/bin/false\n", encoding="ascii")
+    sandbox = ["bwrap", "--unshare-all", "--die-with-parent", "--uid", "0", "--gid", "0",
+               "--ro-bind", "/usr", "/usr"]
+    for path in ("/lib", "/lib64"):
+        if Path(path).exists():
+            sandbox.extend(["--ro-bind", path, path])
+    sandbox.extend(["--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", passwd, "/etc/passwd",
+                    "--ro-bind", binary, "/lock", "--chdir", "/tmp", "--clearenv",
+                    "--setenv", "HOME", "/tmp", "--setenv", "XDG_RUNTIME_DIR", "/tmp",
+                    "--setenv", "WAYLAND_SOCKET", "0", "/lock"])
+
+    # Both endpoints receive their private socket on stdin. No display name or keyboard exists.
+    client_socket, display_socket = socket.socketpair()
+    with client_socket, display_socket, subprocess.Popen(
+        [work / "display"], stdin=display_socket, cwd=work, env={"XDG_RUNTIME_DIR": str(work)}
+    ) as server:
+        display_socket.close()
+        try:
+            client = subprocess.run(sandbox, stdin=client_socket, capture_output=True, timeout=15)
+            client_socket.close()
+            if client.returncode != 1 or b"compositor refused or lock failed" not in client.stderr:
+                raise RuntimeError(f"expected compositor refusal, got {client.returncode}: {client.stderr!r}")
+            if server.wait(timeout=5) != 0:
+                raise RuntimeError(f"display exited with {server.returncode}")
+        finally:
+            if server.poll() is None:
+                server.kill()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    with tempfile.TemporaryDirectory(prefix="gooarchy-lock-") as tmp:
+        work = Path(tmp)
+        check(Path(sys.argv[1]).resolve(strict=True), work)
+        for size, expected in GOLDEN.items():
+            actual = hashlib.sha256((work / f"{size}.argb").read_bytes()).hexdigest()
+            if actual != expected:
+                sys.exit(f"{size} lock frame: expected {expected}, got {actual}")
+            print(f"PASS {size} lock frame")
