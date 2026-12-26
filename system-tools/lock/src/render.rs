@@ -45,9 +45,9 @@ pub fn parse_palette(contents: &str) -> Option<Palette> {
             continue;
         }
         let color = [
-            u8::from_str_radix(&value[1..3], 16).ok()?,
-            u8::from_str_radix(&value[3..5], 16).ok()?,
-            u8::from_str_radix(&value[5..7], 16).ok()?,
+            u8::from_str_radix(value.get(1..3)?, 16).ok()?,
+            u8::from_str_radix(value.get(3..5)?, 16).ok()?,
+            u8::from_str_radix(value.get(5..7)?, 16).ok()?,
         ];
         match field {
             0 => palette.background = color,
