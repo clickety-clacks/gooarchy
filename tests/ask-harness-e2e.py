@@ -142,6 +142,9 @@ IpcHandler {
   function pin(): void { host.pinActive() }
   function permission(mode: string): void { host.activeOverlay.setPermissionMode(mode) }
   function toggle(): void { host.toggle() }
+  function visibleOverlays(): int {
+    return host.conversations.filter(conversation => conversation.e2eWindows[0].visible).length
+  }
   function overlay(): string {
     return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
   }
@@ -633,13 +636,21 @@ createInterface({input: process.stdin}).on('line', line => {
             self.assertEqual(launcher.count(prefix), 1)
             self.script("gooarchy-ask", launcher.replace(prefix, f"app={shlex.quote(str(self.app))}\n"))
             self.addCleanup(self.stop_launcher)
-            with open(self.base / "qs.log", "wb") as log:
-                result = subprocess.run(["gooarchy-ask"], env=self.env, stdout=log,
-                                        stderr=subprocess.STDOUT, timeout=WAIT)
-            self.assertEqual(result.returncode, 0, self.logs())
+            self.invoke_launcher()
         else:
             self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
+
+    def invoke_launcher(self):
+        with open(self.base / "qs.log", "ab") as log:
+            result = subprocess.run(["gooarchy-ask"], env=self.env, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=WAIT)
+        self.assertEqual(result.returncode, 0, self.logs())
+
+    def launcher_instances(self):
+        output = subprocess.check_output(["qs", "-p", self.app, "list", "--json"],
+                                         env=self.env, timeout=WAIT)
+        return [instance["id"] for instance in json.loads(output)]
 
     def stop_launcher(self):
         # The production launcher daemonizes. Target only this private instance.
@@ -861,11 +872,18 @@ createInterface({input: process.stdin}).on('line', line => {
         self.send("before")
         self.see("heard before")
 
-        # A new window: the next session is refused when it starts.
-        self.ipc("toggle")
+        # Repeated desktop launches hide and reopen a single overlay in the same instance.
+        instances = self.launcher_instances()
+        self.assertEqual(len(instances), 1)
+        self.assertEqual(self.ipc("visibleOverlays"), "1")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("visibleOverlays") == "0", "the overlay to hide")
+        self.assertEqual(self.launcher_instances(), instances)
         self.mark("codex-signed-in", False)
         self.mark("login-expired")
-        self.ipc("toggle")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("visibleOverlays") == "1", "one visible overlay")
+        self.assertEqual(self.launcher_instances(), instances)
         self.send("hello")
         self.see("heard hello")
         self.assertEqual(self.terminals(), 1)
