@@ -91,13 +91,14 @@ class DesktopUpdate(unittest.TestCase):
         for notice in ("Wayfire: 1 → 6", "Scottland: 2 → 5", "Log out of Wayfire", "kernel changed"):
             self.assertIn(notice, output)
 
-    def missing_scottland(self, provider):
+    def missing_scottland(self, provider=None, retries=()):
         self.plan.unlink()
         (self.root / "installed/scottland").unlink()
         if provider:
-            self.write("installed/linux", "linux-custom 3")
+            target, version = provider
+            self.write(f"installed/{target}", f"{target}-custom {version}")
         self.write("transaction/scottland", "scottland 5")
-        sample = [ALL] + ([QUERY + "scottland", QUERY + "linux"] if provider else [])
+        sample = [ALL] + [QUERY + name for name in retries]
         output = self.update()
         self.assertEqual(self.stages, [*sample, SOURCE, "pacman -Syu", WAYFIRE, AUR, ALL])
         self.assertIn("Scottland: installed 5", output)
@@ -105,10 +106,13 @@ class DesktopUpdate(unittest.TestCase):
         self.assertNotIn("Gooarchy:", output)
 
     def test_missing_target_keeps_named_rows_without_requery(self):
-        self.missing_scottland(provider=False)
+        self.missing_scottland()
 
     def test_partial_provider_result_falls_back_to_single_targets(self):
-        self.missing_scottland(provider=True)
+        self.missing_scottland(provider=("linux", "3"), retries=("scottland", "linux"))
+
+    def test_partial_query_stops_once_the_provider_accounts_for_the_last_row(self):
+        self.missing_scottland(provider=("wayfire", "1"), retries=("wayfire",))
 
     def failed_local_upgrade(self, restore, diagnosis, pair):
         self.local()
