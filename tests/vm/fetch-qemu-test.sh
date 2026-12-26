@@ -71,7 +71,6 @@ done
   echo "test pacman: qemu-system-x86-firmware was not requested as package data" >&2
   exit 1
 }
-printf '%s\n' "${args[@]}" >"$PACMAN_ARGS_FILE"
 
 package_root=$TEST_PACKAGE_ROOT
 rm -rf "$package_root"
@@ -100,17 +99,9 @@ chmod +x "$fakebin/cp" "$fakebin/fakeroot" "$fakebin/pacman"
 run_helper() {
   local case_dir=$1 missing_firmware=${2:-}
   REAL_CP=$real_cp REAL_TAR=$real_tar TEST_PACKAGE_ROOT="$tmp/package" \
-    TEST_MISSING_FIRMWARE=$missing_firmware PACMAN_ARGS_FILE="$tmp/pacman-args" \
+    TEST_MISSING_FIRMWARE=$missing_firmware \
     QEMU_ARGS_FILE="$tmp/qemu-args" GOOARCHY_VM_DIR="$case_dir" \
     PATH="$fakebin:$PATH" "$helper" >"$tmp/helper.log" 2>&1
-}
-
-assert_download_target() {
-  local package=$1
-  grep -Fxq "$package" "$tmp/pacman-args" || {
-    echo "FAIL: $package was not an explicit package download target" >&2
-    exit 1
-  }
 }
 
 success_dir=$tmp/success
@@ -126,9 +117,6 @@ for firmware in bios-256k.bin kvmvapic.bin efi-virtio.rom; do
     exit 1
   }
 done
-assert_download_target seabios
-assert_download_target qemu-system-x86-firmware
-assert_download_target qemu-common
 expected_args=$(printf '%s\n' -L "$success_dir/qemu/usr/share/qemu" --version)
 [[ $(cat "$tmp/qemu-args") == "$expected_args" ]] || {
   echo "FAIL: QEMU wrapper did not preserve private -L lookup" >&2

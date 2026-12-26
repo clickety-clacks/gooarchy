@@ -436,7 +436,7 @@ def uncovered_wallpaper_region(screen, views, sample_size=240, step=120):
     return None
 
 
-# ---- parsing helpers (also exercised by tests/vm/selftest.py) -------------------------------
+# ---- parsing helpers -------------------------------
 
 def volume_of(text):
     """The number in wpctl's "Volume: 0.40" (None if absent)."""

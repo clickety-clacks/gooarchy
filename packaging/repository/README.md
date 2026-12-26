@@ -151,8 +151,8 @@ role-specific commands. Do not restore the single-machine build/sign/upload flow
 ## Checks and remaining acceptance
 
 `tests/repository-config-source-test.sh` checks the default URL, explicit mirror override,
-committed public-key fingerprint, and fail-closed empty Flavorings `_tag` without host or credential
-access.
+source selection, and committed public-key fingerprint. The Flavorings recipe checks exercise
+the empty-tag refusal.
 `tests/repository-transfer-test.py` also checks that primary and backup signature receipts bind the
 same manifest hash, public fingerprint, and complete package-plus-database payload set, and that a
 backup uploader role is rejected before vault or release-client access. Its synthetic signature
