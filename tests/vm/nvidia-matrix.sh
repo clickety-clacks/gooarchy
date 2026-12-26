@@ -12,6 +12,8 @@
 # generated Arch hook failure; C4 regenerates only selected images while preserving direct-config
 # siblings; C5 retains the user-partial fix report without rewriting the user's config; C6 reports
 # a directory collision during rollback, retaining its backup while restoring the other images.
+# C6 commits a real driver transaction, so it runs only as the focused image-directory case in its
+# own disposable guest, never in the shared preinstall-to-full-install journey.
 # Fixture and cleanup evidence belongs in fixture.tsv and never increments product pass/fail counts.
 # Other retained rows are named for their product behavior: R2/R3 fallback on unsupported devices,
 # R6/R9 per-kernel coverage and user-partial reporting, R7/R8 package replacement and hold behavior,
@@ -1368,8 +1370,6 @@ preinstall() {
   package_manifest >"$test_root/packages-after-nvidia-utils.txt"
   pacman -Q nvidia-utils >"$test_root/nvidia-utils-version-before-full-install.txt"
   fixture_event READY 'R13 package-state fixture' 'package and unit state snapshots captured around the nvidia-utils transaction'
-
-  test_package_hook_image_directory
 }
 
 postinstall() {
