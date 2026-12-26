@@ -30,7 +30,8 @@ runcmd:
       commit=$(runuser -u arch -- git -C system-tools rev-parse --verify HEAD)
       printf 'Ask agent source %s\n' "$commit"
       test "$commit" = '@ASK_REVISION@'
-      runuser -u arch -- env HOME=/home/arch tests/ask-harness-e2e.py -v
+      arch_home=$(getent passwd arch | cut -d: -f6)
+      runuser -u arch -- env HOME="$arch_home" tests/ask-harness-e2e.py -v
     ) >/dev/ttyS0 2>&1
     echo "ASK_JOURNEY_EXIT=$?" >/dev/ttyS0
     systemctl poweroff --no-block
