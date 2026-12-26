@@ -10,6 +10,8 @@ stand-ins, so no account, network or model is used.
 Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). Set
 GOOARCHY_AGENT_BIN or ASK_NODE_MODULES to reuse a built tool or installed bridge
 dependencies. Run it on a test machine, not one in daily use.
+Set ASK_CLIPBOARD_EVIDENCE to retain the clipboard fixtures and received ACP
+prompts in a fresh directory named for each clipboard test.
 """
 import argparse
 import base64
@@ -172,7 +174,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     return send({ id, result: { configOptions: [] } });
   }
   if (method === "session/prompt") {
-    fs.appendFileSync(`${base}/prompts.jsonl`, JSON.stringify(params.prompt) + "\n");
+    if (process.env.E2E_CLIPBOARD_PROMPTS)
+      fs.appendFileSync(process.env.E2E_CLIPBOARD_PROMPTS, JSON.stringify(params.prompt) + "\n");
     const text = params.prompt[0].text, images = params.prompt.length - 1;
     if (text === "crash") process.exit(9);
     if (fs.existsSync(`${base}/key-rejected`)) {
@@ -402,7 +405,15 @@ class AskHarness(unittest.TestCase):
                         self.assertNotIn("error", json.loads(reply.read(size)))
 
     def check_clipboard_prompt(self, kind, expected):
-        self.start([sys.executable, "-c", CLIPBOARD_OWNER, self.base, kind], "clipboard.log")
+        capture = self.base
+        evidence = os.environ.get("ASK_CLIPBOARD_EVIDENCE")
+        if evidence:
+            root = Path(evidence).resolve()
+            root.mkdir(parents=True, exist_ok=True)
+            capture = Path(tempfile.mkdtemp(prefix=self._testMethodName + "-", dir=root))
+        prompt_log = capture / "prompts.jsonl"
+        self.env["E2E_CLIPBOARD_PROMPTS"] = str(prompt_log)
+        self.start([sys.executable, "-c", CLIPBOARD_OWNER, capture, kind], "clipboard.log")
         required = {"text/plain", "image/png", "text/html"} if kind == "screenshot" else {"text/plain", "text/uri-list"}
 
         def offered():
@@ -421,14 +432,14 @@ class AskHarness(unittest.TestCase):
         self.assertEqual(self.ipc("draft"), "")
         self.send("describe")
         self.see("heard describe and an image")
-        prompts = [json.loads(line) for line in (self.base / "prompts.jsonl").read_text().splitlines()]
+        prompts = [json.loads(line) for line in prompt_log.read_text().splitlines()]
         self.assertEqual(len(prompts), 1)
         caption, *images = prompts[0]
         self.assertEqual(caption, {"type": "text", "text": "describe"})
         self.assertEqual(len(images), len(expected))
         for block, (filename, mime) in zip(images, expected):
             self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
-            self.assertEqual(base64.b64decode(block["data"], validate=True), (self.base / filename).read_bytes())
+            self.assertEqual(base64.b64decode(block["data"], validate=True), (capture / filename).read_bytes())
 
     def test_clipboard_screenshot_beats_text(self):
         self.check_clipboard_prompt("screenshot", [("z first.png", "image/png")])
