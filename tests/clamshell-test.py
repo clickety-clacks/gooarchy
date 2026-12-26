@@ -17,9 +17,10 @@ a copy of Scottland's; docking adds and removes DP-1 through Wayfire's headless-
 (Scottland's test-only virtual switch takes Wayfire's own switch path, only libinput bypassed, and
 /proc/acpi/button/lid/LID0/state is a file the test writes with each event, bound in place where
 gooarchy-clamshell runs), the connected connectors (GOOARCHY_DRM_PATH), and the panel's configured scale
-and position (an overrides.ini in the session's own config), and a failing output change
-(Scottland's scottland-output, wrapped to refuse turning an output on while the test holds a
-fault file, as when Wayfire does not apply a change). gooarchy-clamshell is wrapped to see that
+and position (an overrides.ini in the session's own config), and failing output control
+(Scottland's scottland-output, wrapped to fail while the test holds a fault file: turning an
+output on or off refused, a turn-off that applies but reports failure, an output list that fails
+or is malformed). gooarchy-clamshell is wrapped to see that
 lid and those connectors and to record when it finished and its exit status; the script itself
 runs unchanged.
 
@@ -88,17 +89,39 @@ for entry in built.iterdir():
 (hooks / "autostart.d/45-gooarchy-clamshell").symlink_to(repo / "session/autostart.d/45-gooarchy-clamshell")
 
 fault = root / "output-on-fails"
+off_refused = root / "output-off-fails"            # the panel stays on and the change reports failure
+off_misreported = root / "output-off-misreported"  # the panel goes off but the change reports failure
+off_then_blind = root / "output-off-then-blind"    # the panel goes off, reports failure, and the list then fails
+list_fails = root / "output-list-fails"
+list_malformed = root / "output-list-malformed"
+real_output = (built / "libexec/scottland-output").resolve()
 (hooks / "libexec/scottland-output").write_text(f'''#!/bin/sh
-# Test stand-in: Scottland's scottland-output, refusing to turn an output on while {fault} exists.
-if [ -e '{fault}' ] && [ "$1" = set ]; then
+# Test stand-in: Scottland's scottland-output, failing in the ways the test's fault files ask for.
+if [ "$1" = list ]; then
+  [ -e '{list_fails}' ] && {{ echo "scottland-output: no compositor (test fault)" >&2; exit 2; }}
+  [ -e '{list_malformed}' ] && {{ echo 'not a list of outputs'; exit 0; }}
+fi
+if [ "$1" = set ]; then
   for arg; do
-    if [ "$arg" = --on ]; then
+    if [ "$arg" = --on ] && [ -e '{fault}' ]; then
       echo "scottland-output: not applied (test fault)" >&2
       exit 1
     fi
+    if [ "$arg" = --off ]; then
+      if [ -e '{off_refused}' ]; then
+        echo "scottland-output: not applied (test fault)" >&2
+        exit 1
+      fi
+      if [ -e '{off_misreported}' ] || [ -e '{off_then_blind}' ]; then
+        '{real_output}' "$@" >/dev/null
+        [ -e '{off_then_blind}' ] && : >'{list_fails}'
+        echo "scottland-output: not applied (test fault)" >&2
+        exit 1
+      fi
+    fi
   done
 fi
-exec '{(built / "libexec/scottland-output").resolve()}' "$@"
+exec '{real_output}' "$@"
 ''')
 (hooks / "libexec/scottland-output").chmod(0o755)
 
@@ -305,6 +328,115 @@ try:
     check("then opening the lid brings it back as configured", ok and ok2, seen)
     check("every run after the failure succeeded", set(statuses()[after_fault:]) == {"0"},
           statuses()[after_fault:])
+
+    # The user's own display mode for the panel survives the lid: off and back at that mode.
+    USER_PANEL = {"x": 1920, "y": 0, "width": 960, "height": 600}  # 1440x900 at scale 1.5
+    output_tool("set", "eDP-1", "--mode", "1440x900")
+    ok, seen = wait(lambda: outputs().get("eDP-1") == USER_PANEL)
+    check("setup: the user picks 1440x900 for the panel", ok, seen)
+    ok, _ = lid(True)
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("docked lid close turns the panel at the user's mode off", ok and ok2 and flag.exists(), seen)
+    ok, _ = lid(False)
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == USER_PANEL, timeout=10)
+    check("lid open brings the panel back at the user's mode (1440x900), scale and position",
+          ok and ok2, seen)
+    shot = capture("eDP-1", "user-mode")
+    check("the panel renders at the user's mode (screencopy returns 1440x900)", shot == (1440, 900), shot)
+    output_tool("set", "eDP-1", "--mode", "1280x720")
+    ok, seen = wait(lambda: outputs().get("eDP-1") == PANEL)
+    check("setup: the user goes back to 1280x720", ok, seen)
+
+    # An external display the user turned off does not count: closing the lid keeps the panel on.
+    output_tool("set", "DP-1", "--off")
+    ok, seen = wait(lambda: "DP-1" not in outputs())
+    check("setup: docked, the user turns the external display off", ok, seen)
+    ok, _ = lid(True)
+    check("lid close with the external display off leaves the panel on, the only display",
+          ok and statuses()[-1] == "0" and outputs().get("eDP-1") == PANEL and not flag.exists(),
+          (statuses()[-1:], outputs(), flag.exists()))
+    output_tool("set", "DP-1", "--on")
+    ok, seen = wait(lambda: outputs().get("DP-1") == DOCK)
+    check("setup: the user turns the external display back on", ok, seen)
+    ok, _ = lid(False)
+    check("lid open: both displays stay on", ok and outputs().get("eDP-1") == PANEL and
+          outputs().get("DP-1") == DOCK, outputs())
+    check("every run with the user's choices succeeded", set(statuses()[after_fault:]) == {"0"},
+          statuses()[after_fault:])
+
+    # A refused turn-off: the panel is still on, so no record (it is not the script's to restore).
+    off_refused.touch()
+    ok, _ = lid(True)
+    check("lid close whose turn-off is refused reports the failure (nonzero exit)",
+          ok and statuses()[-1] != "0", statuses()[-1:])
+    check("the refused turn-off leaves the panel on and no record",
+          outputs().get("eDP-1") == PANEL and not flag.exists(), (outputs(), flag.exists()))
+    off_refused.unlink(missing_ok=True)
+    ok, _ = lid(False)
+    check("lid open after it: the panel stays on, the run succeeds",
+          ok and statuses()[-1] == "0" and outputs().get("eDP-1") == PANEL, (statuses()[-1:], outputs()))
+
+    # A turn-off that reports failure but took effect: the script asks again, sees the panel off, and
+    # keeps its record, so opening the lid brings the panel back.
+    off_misreported.touch()
+    ok, _ = lid(True)
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("lid close whose turn-off reports failure but applies: nonzero exit, panel off, record kept",
+          ok and ok2 and statuses()[-1] != "0" and flag.exists(), (statuses()[-1:], seen, flag.exists()))
+    off_misreported.unlink(missing_ok=True)
+    ok, _ = lid(False)
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
+    check("lid open brings that panel back as configured and drops the record",
+          ok and ok2 and statuses()[-1] == "0" and not flag.exists(), (seen, flag.exists()))
+
+    # A turn-off that fails and then the panel's state cannot be read: unknown, so the record stays.
+    off_then_blind.touch()
+    ok, _ = lid(True)
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("lid close whose turn-off fails with the state then unreadable: nonzero exit, record kept",
+          ok and ok2 and statuses()[-1] != "0" and flag.exists(), (statuses()[-1:], seen, flag.exists()))
+    off_then_blind.unlink(missing_ok=True)
+    list_fails.unlink(missing_ok=True)
+    ok, _ = lid(False)
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
+    check("lid open brings the panel back as configured and drops the record",
+          ok and ok2 and statuses()[-1] == "0" and not flag.exists(), (seen, flag.exists()))
+
+    # A malformed output list changes nothing and loses no record; the next good run restores.
+    ok, _ = lid(True)
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("setup: docked lid close turns the panel off", ok and ok2 and flag.exists(), seen)
+    list_malformed.touch()
+    ok, _ = lid(False)
+    check("lid open with a malformed output list changes nothing and keeps the record",
+          ok and "eDP-1" not in outputs() and outputs().get("DP-1") == DOCK and flag.exists(),
+          (outputs(), flag.exists()))
+    list_malformed.unlink(missing_ok=True)
+    before = done_count()
+    ipc("stipc/run", {"cmd": str(hooks / "autostart.d/45-gooarchy-clamshell")})
+    ok, _ = wait(lambda: done_count() > before, timeout=30)
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
+    check("the next run with a good list brings the panel back and drops the record",
+          ok and ok2 and statuses()[-1] == "0" and not flag.exists(), (seen, flag.exists()))
+
+    # Lid events in quick succession: runs take turns, and the last lid position wins.
+    def flurry(states):
+        before = done_count()
+        for closed in states:
+            with open(lid_state, "r+") as handle:
+                handle.write("state:      closed\n" if closed else "state:      open  \n")
+            ipc("scottland/test-switch", {"device": "Lid Switch", "state": closed})
+        return wait(lambda: done_count() >= before + len(states), timeout=60)
+
+    ok, _ = flurry([True, False, True, False, True])
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("quick lid changes ending closed: every change runs, the panel ends off with its record",
+          ok and ok2 and flag.exists() and outputs().get("DP-1") == DOCK, (seen, flag.exists()))
+    ok, _ = flurry([False, True, False, True, False])
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
+    check("quick lid changes ending open: the panel ends on as configured, no record",
+          ok and ok2 and not flag.exists(), (seen, flag.exists()))
+    check("every quick-succession run succeeded", set(statuses()[-10:]) == {"0"}, statuses()[-10:])
 finally:
     if (session_dir / "wayfire.log").exists():  # evidence outlives the session directory
         shutil.copy(session_dir / "wayfire.log", root / "wayfire.log")
