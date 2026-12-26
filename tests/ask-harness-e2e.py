@@ -574,9 +574,14 @@ class AskHarness(unittest.TestCase):
         applications.mkdir(parents=True)
         self.env["XDG_DATA_HOME"] = str(data)
         apps = [f"2+3 App {i:02}" for i in range(24)]
+
+        def install_app(desktop_id, name):
+            entry = applications / f"{desktop_id}.desktop"
+            entry.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true\n")
+            return entry
+
         for i, name in enumerate(apps):
-            (applications / f"menu-{i}.desktop").write_text(
-                f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true\n")
+            install_app(f"menu-{i}", name)
         files = [f"File {i:02}" for i in range(24)]
         repos = [f"Repo {i:02}" for i in range(24)]
         home = self.base / "home"
@@ -638,6 +643,11 @@ with (Path(os.environ["E2E"]) / "calls").open("a") as calls:
         partial = ["24 apps", *apps[:2], files[0], "1+ repositories", "2 + 3 = 5", repos[0], *apps[2:17]]
         # Three individual slots belong to the file, repo and calculator.
         self.until(lambda: labels() == partial, f"partial search results {partial}")
+        # Keep the query and its path stream open while the desktop catalog changes.
+        exact_match = install_app("exact-match", "2+3")
+        self.until(lambda: labels()[:3] == ["25 apps", "2+3", apps[0]], "the new top-ranked app")
+        exact_match.unlink()
+        self.until(lambda: labels() == partial, "the original ranking after uninstall")
         select(files[0])
         self.mark("finish-menu-search")
         combined = ["24 apps", *apps[:2], "75+ files", "24 repositories", "2 + 3 = 5",
@@ -680,7 +690,13 @@ with (Path(os.environ["E2E"]) / "calls").open("a") as calls:
                       "org.freedesktop.FileManager1.ShowItems", json.dumps([(home / repos[-1]).as_uri()]), "")
 
         search("2+3")
-        self.until(lambda: "2 + 3 = 5" in labels(), "the calculator answer")
+        self.until(lambda: labels() == combined, "the combined menu before changing the query")
+        search("menu-19")
+        self.until(lambda: labels() == [apps[19]], "a single app matching the new query")
+        search("")
+        self.assertEqual(labels(), [])
+        search("2+3")
+        self.until(lambda: labels() == combined, "the rebuilt menu after clearing the prompt")
         activate("2 + 3 = 5")
         expect_action("wl-copy", "5")
 
