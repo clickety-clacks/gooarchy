@@ -43,7 +43,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git init -q --template= "$tmp/source"
-git -C "$tmp/source" -c protocol.file.allow=always fetch -q --depth=1 --no-tags --no-write-fetch-head \
+git -C "$tmp/source" -c protocol.file.allow=always fetch -q --depth=1 --update-shallow --no-tags --no-write-fetch-head \
   "$root" "$rev:refs/heads/journey"
 git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
 rm -rf -- "$tmp/source/.git/logs"
