@@ -2064,6 +2064,14 @@ Item {
           width: surface.width
           spacing: Style.space(4)
 
+          Text {
+            id: agentLineMetric
+            visible: false
+            text: " "
+            font.family: Style.font.family
+            font.pixelSize: root.agentSize
+          }
+
           Repeater {
             id: messageRepeater
             model: messages
@@ -2081,42 +2089,34 @@ Item {
               // scale. The stack's own spacing is subtracted so it is not
               // counted twice.
               height: human
-                ? humanText.contentHeight + transcriptStrip.height
+                ? turnText.contentHeight + transcriptStrip.height
                   + (transcriptStrip.visible ? Style.space(8) : 0)
                   + Math.max(0, agentLineMetric.contentHeight - stack.spacing)
-                : (body === "" ? 0 : agentText.contentHeight + Style.space(18))
-
-              Text {
-                id: agentLineMetric
-                visible: false
-                text: " "
-                font.family: Style.font.family
-                font.pixelSize: root.agentSize
-              }
+                : (body === "" ? 0 : turnText.contentHeight + Style.space(18))
 
               TextEdit {
-                id: humanText
-                visible: turn.human
+                id: turnText
                 width: parent.width
                 height: contentHeight
-                text: turn.body
-                color: root.accent
-                font.family: root.conversationFont
-                font.pixelSize: root.humanSizeFor(turn.body)
-                font.italic: true
+                text: turn.human ? turn.body : root.spacedMarkdown(turn.body)
+                color: turn.human ? root.accent : root.foreground
+                font.family: turn.human ? root.conversationFont : Style.font.family
+                font.pixelSize: turn.human ? root.humanSizeFor(turn.body) : root.agentSize
+                font.italic: turn.human
                 wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
+                textFormat: turn.human ? TextEdit.PlainText : TextEdit.MarkdownText
                 readOnly: true
                 selectByMouse: true
                 selectionColor: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.32)
                 selectedTextColor: root.foreground
+                onLinkActivated: function(link) { if (!turn.human) Qt.openUrlExternally(link) }
                 Keys.onPressed: function(event) {
                   if (root.handlePermissionKey(event) || root.handleFontKey(event) || root.handlePinKey(event) || root.handleSettingsKey(event) || root.handleScrollKey(event)) event.accepted = true
                 }
               }
               ListView {
                 id: transcriptStrip
-                y: humanText.contentHeight + Style.space(8)
+                y: turnText.contentHeight + Style.space(8)
                 width: parent.width
                 visible: turn.human && turn.submittedImages.length > 0
                 height: visible ? Style.space(66) : 0
@@ -2134,26 +2134,6 @@ Item {
                   sourceSize.height: Style.space(132)
                   fillMode: Image.PreserveAspectFit
                   cache: false
-                }
-              }
-              TextEdit {
-                id: agentText
-                visible: !turn.human
-                width: parent.width
-                height: contentHeight
-                text: root.spacedMarkdown(turn.body)
-                color: root.foreground
-                font.family: Style.font.family
-                font.pixelSize: root.agentSize
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.MarkdownText
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.32)
-                selectedTextColor: root.foreground
-                onLinkActivated: function(link) { Qt.openUrlExternally(link) }
-                Keys.onPressed: function(event) {
-                  if (root.handlePermissionKey(event) || root.handleFontKey(event) || root.handlePinKey(event) || root.handleSettingsKey(event) || root.handleScrollKey(event)) event.accepted = true
                 }
               }
             }
