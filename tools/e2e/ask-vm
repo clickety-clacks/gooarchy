@@ -9,7 +9,8 @@ disk="$pool/disks/$POOL_RUN_ID"
 serial="$pool/results/$POOL_RUN_ID/ask-serial.log"
 mkdir -p "$disk/seed"
 printf 'instance-id: %s\nlocal-hostname: ask-fixture\n' "$POOL_RUN_ID" > "$disk/seed/meta-data"
-cat > "$disk/seed/user-data" <<'CLOUD'
+# Setup supplies the resolved commit ID as the third argument.
+sed "s/@ASK_REVISION@/$3/g" > "$disk/seed/user-data" <<'CLOUD'
 #cloud-config
 bootcmd:
   - [systemctl, mask, --now, systemd-time-wait-sync.service]
@@ -24,7 +25,11 @@ runcmd:
       pacman -Su --noconfirm --needed wayfire quickshell qt6-declarative qt6-svg qt6-wayland mesa ttf-dejavu python python-pyqt6 wl-clipboard npm nodejs rust gcc git pkgconf
       install -d -o arch -g arch /var/tmp/ask-source
       cd /var/tmp/ask-source
-      runuser -u arch -- cp -R /mnt/source/. .
+      cp -R /mnt/source/. .
+      chown -R arch:arch .
+      commit=$(runuser -u arch -- git -C system-tools rev-parse --verify HEAD)
+      printf 'Ask agent source %s\n' "$commit"
+      test "$commit" = '@ASK_REVISION@'
       runuser -u arch -- env HOME=/home/arch tests/ask-harness-e2e.py -v
     ) >/dev/ttyS0 2>&1
     echo "ASK_JOURNEY_EXIT=$?" >/dev/ttyS0

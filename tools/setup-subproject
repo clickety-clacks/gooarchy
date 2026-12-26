@@ -52,37 +52,39 @@ fi
 # Both VM profiles use an immutable backing image selected by the test fleet.
 image=${GOOARCHY_TEST_IMAGE-}
 sha=${GOOARCHY_VM_IMAGE_SHA256-}
-if [[ $profile == ask ]]; then
-  paths=(--path ask --path tests/ask-harness-e2e.py --path system-tools)
-  if git -C "$root" cat-file -e "$rev:tests/ask-calculator-e2e.py" 2>/dev/null; then
-    paths+=(--path tests/ask-calculator-e2e.py)
-  fi
-  exec "${setup[@]}" "${source_args[@]}" "${paths[@]}" \
-    -- bash -c "$(cat "$root/tools/e2e/ask-vm")" ask-vm "$image" "$sha"
-fi
-
-# The distro installer copies .git into the guest and records git rev-parse HEAD.
-# Export the selected commit and its history without a developer remote.
+# Both the Ask agent build and the distro installer read HEAD from the source.
+# Fetch into a fresh repository so the guest receives no contributor Git config.
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git init -q --template= "$tmp/source"
-git -C "$tmp/source" -c protocol.file.allow=always fetch -q --update-shallow --no-tags --no-write-fetch-head \
-  "$root" "$rev:refs/heads/journey"
+fetch=(git -C "$tmp/source" -c protocol.file.allow=always fetch -q --update-shallow --no-tags --no-write-fetch-head)
+if [[ $profile == ask ]]; then
+  "${fetch[@]}" --depth=1 "$root" "$rev"
+  git -C "$tmp/source" sparse-checkout set --no-cone \
+    '/ask/' '/system-tools/' '/tests/ask-harness-e2e.py' '/tests/ask-calculator-e2e.py'
+else
+  "${fetch[@]}" "$root" "$rev:refs/heads/journey"
+fi
 # Packaging builds its source bundle from the entire ancestry of this commit.
 # Complete a shallow input in scratch, without deepening the contributor's checkout.
-if [[ -s "$tmp/source/.git/shallow" ]]; then
+if [[ $profile == distro && -s "$tmp/source/.git/shallow" ]]; then
   boundaries=()
   while IFS= read -r commit; do boundaries+=("$commit"); done < "$tmp/source/.git/shallow"
   upstream=$(git -C "$root" remote get-url origin)
   git -C "$tmp/source" fetch -q --no-tags --no-write-fetch-head --unshallow \
     "$upstream" "${boundaries[@]}"
 fi
-if [[ $(git -C "$tmp/source" rev-parse --is-shallow-repository) != false ]]; then
+if [[ $profile == distro && $(git -C "$tmp/source" rev-parse --is-shallow-repository) != false ]]; then
   echo 'Distro packaging needs the complete history of the selected commit.' >&2
   exit 1
 fi
 git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
 rm -rf -- "$tmp/source/.git/logs"
 tar -C "$tmp/source" -cf "$tmp/source.tar" .
+if [[ $profile == ask ]]; then
+  "${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/ask-vm")" \
+    ask-vm "$image" "$sha" "$rev"
+  exit 0
+fi
 "${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/distro-vm")" \
   distro-vm "$image" "$sha" "${GOOARCHY_VM_SSH_PORT-}"

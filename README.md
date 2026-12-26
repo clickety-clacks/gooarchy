@@ -280,7 +280,9 @@ Local edits to the generated journey and extra fixtures are preserved.
 | `tools/setup-subproject components/system-tools` | `sh org-e2e/run linux` |
 | `tools/setup-subproject components/distro` | `sh org-e2e/run linux-vm --memory-mib 6144 --cpus 4 --seconds 10800` |
 
-Ask boots an Arch overlay and runs the private Wayfire session suite. Distro
+Ask stages a shallow Git checkout so the agent records the selected commit
+when Cargo builds it. The Arch guest checks that commit before running the
+private Wayfire session suite. Distro
 boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Before running either VM journey, repeat setup with the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
 `GOOARCHY_VM_IMAGE_SHA256` in the environment. Distro also needs an available
 loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools builds the CLI in a
