@@ -1,3 +1,4 @@
+use crate::fail;
 use common::Failure;
 use std::env;
 use std::ffi::OsStr;
@@ -10,17 +11,11 @@ const MINIMUM_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const PACMAN_LOG: &str = "/var/log/pacman.log";
 
 pub fn run_locked() -> ExitCode {
-    match lock_and_run() {
-        Ok(status) => exit_status(status),
-        Err(error) => fail(error),
-    }
+    lock_and_run().map_or_else(fail, exit_status)
 }
 
 pub fn run_inhibited() -> ExitCode {
-    match inhibit_and_run() {
-        Ok(status) => exit_status(status),
-        Err(error) => fail(error),
-    }
+    inhibit_and_run().map_or_else(fail, exit_status)
 }
 
 pub fn run_headless() -> ExitCode {
@@ -131,8 +126,7 @@ pub fn run_update(
     }
 
     let before = versions()?;
-    let local_scottland = before.scottland.is_some() && local_scottland_selected()?;
-    let local_scottland_source = if local_scottland {
+    let local_source = if before.scottland.is_some() && local_scottland_selected()? {
         Some(saved_local_scottland_source()?)
     } else {
         None
@@ -144,7 +138,7 @@ pub fn run_update(
     writeln!(
         output,
         "{}",
-        if local_scottland {
+        if local_source.is_some() {
             "Reason: preserve the installed Wayfire and Scottland archives, update Arch packages, then rebuild Scottland from its configured local source pin. If the update or rebuild fails, restore the prior pair."
         } else {
             "Reason: apply the current package updates and rebuild foreign Git packages against the updated system."
@@ -164,10 +158,9 @@ pub fn run_update(
     }
 
     // Capture both archives before source refresh or the rebuild can clean its cache.
-    let recovery = if local_scottland {
-        Some(preserve_desktop_packages(&before)?)
-    } else {
-        None
+    let recovery = match local_source {
+        Some(source) => Some((source, preserve_desktop_packages(&before)?)),
+        None => None,
     };
     let snapshot = take_snapshot(output)?;
     if let Some(id) = snapshot {
@@ -182,33 +175,35 @@ pub fn run_update(
     // installed local Scottland package's exact dependency.
     run_tool("gooarchy-source", &["update"])?;
     pacman(headless, &["-Sy", "--needed", "archlinux-keyring"])?;
-    let rebuild_scottland = if let Some(archives) = recovery.as_ref() {
+    let wayfire_changed =
+        || package_versions(["wayfire"]).map(|[version]| before.wayfire != version);
+    let aur_argument = if let Some((source, archives)) = recovery {
         update_local_desktop(
             || {
                 pacman(headless, &["-Syu", "--nodeps", "--ignore", "scottland"])?;
-                let changed = before.wayfire != package_version("wayfire")?;
+                let changed = wayfire_changed()?;
                 if changed {
-                    rebuild_local_scottland(local_scottland_source.as_ref().ok_or_else(|| {
-                        Failure::new("Scottland's saved local source pin is unavailable")
-                    })?)?;
+                    rebuild_local_scottland(&source)?;
                 }
                 Ok(changed)
             },
-            || restore_desktop_packages(archives, &before, headless),
-        )?
+            || restore_desktop_packages(&archives, &before, headless),
+        )?;
+        Some("--local-scottland")
     } else {
         if before.scottland.is_some() {
             pacman(headless, &["-Syu", "gooarchy/scottland"])?;
         } else {
             pacman(headless, &["-Syu"])?;
         }
-        before.wayfire != package_version("wayfire")?
+        wayfire_changed()?.then_some("scottland")
     };
-    run_software_aur_update(rebuild_scottland && !local_scottland, local_scottland)?;
+    run_software_aur_update(aur_argument)?;
 
     let after = versions()?;
     report_versions(&before, &after, output)?;
-    if before.wayfire != after.wayfire || before.scottland != after.scottland {
+    let desktop_changed = before.wayfire != after.wayfire || before.scottland != after.scottland;
+    if desktop_changed {
         writeln!(
             output,
             "Log out of Wayfire and log in again to start the updated compositor and Scottland."
@@ -242,7 +237,7 @@ pub fn run_update(
             "Could not record the pacman log position; review /var/log/pacman.log for initramfs errors."
         )?;
     }
-    if before.wayfire == after.wayfire && before.scottland == after.scottland {
+    if !desktop_changed {
         writeln!(
             output,
             "No Wayfire or Scottland version change was detected; log out and back in only if you want to restart the current session."
@@ -319,11 +314,6 @@ fn exit_status(status: ExitStatus) -> ExitCode {
         return fail(Failure::new("another Gooarchy update is already running"));
     }
     ExitCode::from(status.code().unwrap_or(1).clamp(1, 255) as u8)
-}
-
-fn fail(error: Failure) -> ExitCode {
-    eprintln!("gooarchy-update: {error}");
-    ExitCode::from(error.code)
 }
 
 fn require_commands(commands: &[&str]) -> Result<(), Failure> {
@@ -425,27 +415,58 @@ struct Versions {
 }
 
 fn versions() -> Result<Versions, Failure> {
+    let [wayfire, scottland, linux, gooarchy] =
+        package_versions(["wayfire", "scottland", "linux", "gooarchy"])?;
     Ok(Versions {
-        wayfire: package_version("wayfire")?,
-        scottland: package_version("scottland")?,
-        linux: package_version("linux")?,
-        gooarchy: package_version("gooarchy")?,
+        wayfire,
+        scottland,
+        linux,
+        gooarchy,
     })
 }
 
-fn package_version(package: &str) -> Result<Option<String>, Failure> {
+fn package_versions<const N: usize>(packages: [&str; N]) -> Result<[Option<String>; N], Failure> {
     let output = Command::new("pacman")
-        .args(["-Q", "--", package])
+        .args(["-Q", "--"])
+        .args(packages)
         .output()
         .map_err(|error| {
-            Failure::new(format!("cannot query installed {package} version: {error}"))
+            Failure::new(format!(
+                "cannot query installed {} version: {error}",
+                packages[0]
+            ))
         })?;
-    if !output.status.success() {
-        return Ok(None);
-    }
     let text = String::from_utf8_lossy(&output.stdout);
-    let fields: Vec<&str> = text.split_whitespace().collect();
-    Ok(fields.get(1).map(|version| (*version).to_owned()))
+    let mut rows = text.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        Some((fields.next()?, fields.next()?))
+    });
+    if output.status.success() {
+        // Pacman prints one row per target in order, even for virtual providers.
+        return Ok(packages.map(|_| rows.next().map(|(_, version)| version.to_owned())));
+    }
+
+    let mut versions = packages.map(|_| None);
+    if N == 1 {
+        return Ok(versions);
+    }
+    // Missing targets return 1 but leave the other rows on stdout. If a
+    // provider makes a partial result ambiguous, ask for each target alone.
+    if output.status.code() == Some(1)
+        && rows.all(|(name, version)| {
+            let Some(i) = packages.iter().position(|&package| package == name) else {
+                return false;
+            };
+            versions[i].replace(version.to_owned()).is_none()
+        })
+    {
+        return Ok(versions);
+    }
+    for (slot, package) in versions.iter_mut().zip(packages) {
+        let [version] = package_versions([package])?;
+        *slot = version;
+    }
+    Ok(versions)
 }
 
 fn report_versions(
@@ -453,25 +474,17 @@ fn report_versions(
     after: &Versions,
     output: &mut impl Write,
 ) -> Result<(), Failure> {
-    report_version("Wayfire", &before.wayfire, &after.wayfire, output)?;
-    report_version("Scottland", &before.scottland, &after.scottland, output)?;
-    report_version("Gooarchy", &before.gooarchy, &after.gooarchy, output)?;
-    Ok(())
-}
-
-fn report_version(
-    name: &str,
-    before: &Option<String>,
-    after: &Option<String>,
-    output: &mut impl Write,
-) -> Result<(), Failure> {
-    match (before, after) {
-        (Some(before), Some(after)) if before != after => {
-            writeln!(output, "{name}: {before} → {after}")?
+    for (name, old, new) in [
+        ("Wayfire", &before.wayfire, &after.wayfire),
+        ("Scottland", &before.scottland, &after.scottland),
+        ("Gooarchy", &before.gooarchy, &after.gooarchy),
+    ] {
+        match (old, new) {
+            (Some(old), Some(new)) if old != new => writeln!(output, "{name}: {old} → {new}")?,
+            (None, Some(new)) => writeln!(output, "{name}: installed {new}")?,
+            (Some(old), None) => writeln!(output, "{name}: no longer installed (was {old})")?,
+            _ => {}
         }
-        (None, Some(after)) => writeln!(output, "{name}: installed {after}")?,
-        (Some(before), None) => writeln!(output, "{name}: no longer installed (was {before})")?,
-        _ => {}
     }
     Ok(())
 }
@@ -493,11 +506,7 @@ fn pacman(headless: bool, args: &[&str]) -> Result<(), Failure> {
     let status = pacman_command(headless, args)
         .status()
         .map_err(|error| Failure::new(format!("cannot start pacman: {error}")))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new(format!("pacman failed with {status}")))
-    }
+    check_status(status, "pacman")
 }
 
 // Only the local source path separates the Wayfire transaction from Scottland's
@@ -534,9 +543,10 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
         .lines()
         .map(PathBuf::from)
         .collect();
-    let saved = cache_home()?.join("gooarchy/update-recovery");
+    let cache = xdg_home("XDG_CACHE_HOME", ".cache")?.join("gooarchy");
+    let saved = cache.join("update-recovery");
     directories.push(saved.clone());
-    directories.push(cache_home()?.join("gooarchy/build/scottland/packaging/arch"));
+    directories.push(cache.join("build/scottland/packaging/arch"));
     let mut archives = Vec::new();
     for (package, version) in [
         ("wayfire", &before.wayfire),
@@ -547,49 +557,7 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
                 "cannot preserve {package}: it is not installed; no packages changed"
             ))
         })?;
-        let mut found = None;
-        for directory in &directories {
-            let entries = match fs::read_dir(directory) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(Failure::new(format!(
-                        "cannot read {}: {error}",
-                        directory.display()
-                    )));
-                }
-            };
-            for entry in entries {
-                let path = entry?.path();
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                if !name.starts_with(&format!("{package}-"))
-                    || !name.contains(".pkg.tar")
-                    || name.ends_with(".sig")
-                {
-                    continue;
-                }
-                // Query metadata: filenames alone do not establish name/version.
-                let query = Command::new("pacman")
-                    .args(["-Qp", "--"])
-                    .arg(&path)
-                    .output()?;
-                if query.status.success()
-                    && String::from_utf8_lossy(&query.stdout)
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        == [package, version.as_str()]
-                {
-                    found = Some(path);
-                    break;
-                }
-            }
-            if found.is_some() {
-                break;
-            }
-        }
-        archives.push(found.ok_or_else(|| Failure::new(format!(
-            "the installed {package} {version} archive is missing. Put that exact package archive in pacman's CacheDir before retrying; no packages changed"
-        )))?);
+        archives.push(find_archive(&directories, package, version)?);
     }
     fs::create_dir_all(&saved)?;
     archives
@@ -616,6 +584,44 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
         .collect()
 }
 
+fn find_archive(directories: &[PathBuf], package: &str, version: &str) -> Result<PathBuf, Failure> {
+    let prefix = format!("{package}-");
+    for directory in directories {
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(Failure::new(format!(
+                    "cannot read {}: {error}",
+                    directory.display()
+                )));
+            }
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if !name.starts_with(&prefix) || !name.contains(".pkg.tar") || name.ends_with(".sig") {
+                continue;
+            }
+            // Query metadata: filenames alone do not establish name/version.
+            let query = Command::new("pacman")
+                .args(["-Qp", "--"])
+                .arg(&path)
+                .output()?;
+            if query.status.success()
+                && String::from_utf8_lossy(&query.stdout)
+                    .split_whitespace()
+                    .eq([package, version])
+            {
+                return Ok(path);
+            }
+        }
+    }
+    Err(Failure::new(format!(
+        "the installed {package} {version} archive is missing. Put that exact package archive in pacman's CacheDir before retrying; no packages changed"
+    )))
+}
+
 fn restore_desktop_packages(
     archives: &[PathBuf],
     before: &Versions,
@@ -630,8 +636,8 @@ fn restore_desktop_packages(
     pacman(headless, &args).map_err(|error| {
         Failure::new(format!("{error}; recovery archives: {}", paths.join(", ")))
     })?;
-    let restored = versions()?;
-    if restored.wayfire != before.wayfire || restored.scottland != before.scottland {
+    let [wayfire, scottland] = package_versions(["wayfire", "scottland"])?;
+    if wayfire != before.wayfire || scottland != before.scottland {
         return Err(Failure::new(format!(
             "installed versions do not match the saved pair; recovery archives: {}",
             paths.join(", ")
@@ -659,11 +665,7 @@ fn run_tool(name: &str, args: &[&str]) -> Result<(), Failure> {
         .args(args)
         .status()
         .map_err(|error| Failure::new(format!("cannot run {name}: {error}")))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new(format!("{name} failed with {status}")))
-    }
+    check_status(status, name)
 }
 
 fn run_tool_output(name: &str, args: &[&str]) -> Result<Output, Failure> {
@@ -673,13 +675,15 @@ fn run_tool_output(name: &str, args: &[&str]) -> Result<Output, Failure> {
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| Failure::new(format!("cannot run {name}: {error}")))?;
-    if output.status.success() {
-        Ok(output)
+    check_status(output.status, name)?;
+    Ok(output)
+}
+
+fn check_status(status: ExitStatus, name: &str) -> Result<(), Failure> {
+    if status.success() {
+        Ok(())
     } else {
-        Err(Failure::new(format!(
-            "{name} failed with {}",
-            output.status
-        )))
+        Err(Failure::new(format!("{name} failed with {status}")))
     }
 }
 
@@ -754,33 +758,20 @@ fn saved_local_scottland_source() -> Result<ScottlandSource, Failure> {
 }
 
 fn gooarchy_state_dir() -> Result<PathBuf, Failure> {
-    Ok(state_home()?.join("gooarchy"))
+    Ok(xdg_home("XDG_STATE_HOME", ".local/state")?.join("gooarchy"))
 }
 
-fn state_home() -> Result<PathBuf, Failure> {
-    if let Some(path) = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
+fn xdg_home(variable: &str, fallback: &str) -> Result<PathBuf, Failure> {
+    let absolute = |key| {
+        env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    if let Some(path) = absolute(variable) {
         return Ok(path);
     }
-    Ok(user_home()?.join(".local/state"))
-}
-
-fn cache_home() -> Result<PathBuf, Failure> {
-    if let Some(path) = env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
-        return Ok(path);
-    }
-    Ok(user_home()?.join(".cache"))
-}
-
-fn user_home() -> Result<PathBuf, Failure> {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
+    absolute("HOME")
+        .map(|home| home.join(fallback))
         .ok_or_else(|| Failure::new("HOME must be set to an absolute path"))
 }
 
@@ -812,7 +803,7 @@ fn rebuild_local_scottland(saved_source: &ScottlandSource) -> Result<(), Failure
         .to_path_buf();
     let state = gooarchy_state_dir()?;
     let install = checkout.join("install");
-    let build = cache_home()?.join("gooarchy/build");
+    let build = xdg_home("XDG_CACHE_HOME", ".cache")?.join("gooarchy/build");
     fs::create_dir_all(&build).map_err(|error| {
         Failure::new(format!("cannot prepare the local build directory: {error}"))
     })?;
@@ -831,35 +822,16 @@ fn rebuild_local_scottland(saved_source: &ScottlandSource) -> Result<(), Failure
         .map_err(|error| {
             Failure::new(format!("cannot start the local Scottland rebuild: {error}"))
         })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new(format!(
-            "local Scottland rebuild failed with {status}"
-        )))
-    }
+    check_status(status, "local Scottland rebuild")
 }
 
-fn run_software_aur_update(rebuild_scottland: bool, local_scottland: bool) -> Result<(), Failure> {
-    let software = tool_path("gooarchy-software")?;
-    let mut command = Command::new(software);
-    command.args(["pkg", "aur", "__update"]);
-    if rebuild_scottland {
-        command.arg("scottland");
-    }
-    if local_scottland {
-        command.arg("--local-scottland");
-    }
-    let status = command
+fn run_software_aur_update(argument: Option<&str>) -> Result<(), Failure> {
+    let status = Command::new(tool_path("gooarchy-software")?)
+        .args(["pkg", "aur", "__update"])
+        .args(argument)
         .status()
         .map_err(|error| Failure::new(format!("cannot start AUR package updates: {error}")))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new(format!(
-            "AUR package updates failed with {status}"
-        )))
-    }
+    check_status(status, "AUR package updates")
 }
 
 fn new_pacman_log(previous_len: u64) -> Result<String, Failure> {
