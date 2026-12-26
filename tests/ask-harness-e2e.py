@@ -149,12 +149,6 @@ IpcHandler {
     return String(view.contentY)
   }
 
-  function scrollPastBottom(): string {
-    // ListView refines its size estimate when new delegates become visible.
-    // Capture the bound for this event while the current layout is in effect.
-    const limit = view.originY + Math.max(0, view.contentHeight - view.height)
-    return JSON.stringify({ limit, y: Number(stroke(-100000)) })
-  }
   function releaseBeforeTailUpdate(): string {
     stroke(-16)
     input.wheel(view, Qt.point(0, -8), Qt.point(0, -8), Qt.ScrollUpdate)
@@ -189,6 +183,8 @@ IpcHandler {
     if (view !== transcript) {
       // Read instantiated delegates and painted shortcut hints independently
       // of Ask's visible-range calculation.
+      const last = view.itemAtIndex(view.count - 1)
+      result.lastRowGap = last ? last.y + last.height - bottom : null
       result.count = view.count
       result.current = view.currentIndex
       result.first = -1
@@ -210,7 +206,12 @@ IpcHandler {
   // A header creates a real, nonzero ListView origin. Check it through
   // wheel input without substituting scroll bounds or positioning methods.
   property Component header: Component { Item { height: 64 } }
-  function addHeader(): void { view.header = header }
+  function layoutResults(): void {
+    view.header = header
+    // Keep the fixture's rows instantiated for geometric endpoint checks.
+    view.cacheBuffer = Math.ceil(view.contentHeight * 2)
+    view.forceLayout()
+  }
 }
 '''
 
@@ -427,7 +428,7 @@ class AskHarness(unittest.TestCase):
         # in the shipped QML. Record which path the selected shortcut opened.
         (self.app / "bridge/files.js").write_text("""
 import { createInterface } from 'node:readline'
-const rows = Array.from({length: 120}, (_, i) => ({ name: 'Result ' + i, path: '/fixture/' + i }))
+const rows = Array.from({length: 40}, (_, i) => ({ name: 'Result ' + i, path: '/fixture/' + i }))
 createInterface({input: process.stdin}).on('line', line => {
   const {id, query} = JSON.parse(line)
   console.log(JSON.stringify({id, rows: query === 'result' ? rows : [], complete: true}))
@@ -584,12 +585,15 @@ createInterface({input: process.stdin}).on('line', line => {
                 self.ipc("toggle")
                 self.until(lambda: self.ipc("promptFocused") == "true", "the new prompt")
                 scroll("showList", kind)
-                expect(lambda s: s.get("count", 0) >= 120 and s["secondShortcut"] >= 0,
+                expect(lambda s: s.get("count", 0) >= 40 and s["secondShortcut"] >= 0,
                        "the scrollable results and their shortcut labels")
-                scroll("addHeader")
-                expect(lambda s: abs(s["min"]) > 1, "a nonzero list origin")
-                bottom = json.loads(scroll("scrollPastBottom"))
-                self.assertAlmostEqual(bottom["y"], bottom["limit"], delta=1)
+                scroll("layoutResults")
+                expect(lambda s: abs(s["min"]) > 1 and s["lastRowGap"] is not None,
+                       "the final result to be laid out at a nonzero list origin")
+                scroll("stroke", -100000)
+                bottom = expect(lambda s: abs(s["lastRowGap"]) <= 1,
+                                "the last row to meet the bottom of the viewport")
+                self.assertAlmostEqual(float(scroll("stroke", -100)), bottom["y"], delta=1)
                 top = start_at_top()
                 if kind == "files":
                     selected_at = float(scroll("selectBeforeRelease"))
