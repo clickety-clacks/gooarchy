@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { evaluate, format, parse } from "mathjs";
+import math from "mathjs/lib/browser/math.js";
 import { createInterface } from "node:readline";
 
 const functions = new Set([
@@ -11,7 +11,6 @@ const functions = new Set([
   "sinh", "sqrt", "std", "sum", "tan", "tanh", "variance",
 ]);
 const constants = new Set(["e", "pi", "tau", "phi"]);
-const aggregateFunctions = new Set(["max", "mean", "median", "min", "std", "sum", "variance"]);
 
 function literalNumber(node) {
   if (!node) return null;
@@ -28,43 +27,35 @@ function literalNumber(node) {
   return null;
 }
 
-function resourceSafe(tree) {
-  let safe = true;
-  let nodes = 0;
-  tree.traverse((node) => {
-    if (!safe || ++nodes > 120) { safe = false; return; }
-    if (node.type === "ConstantNode") {
-      const value = Number(node.value);
-      if (!Number.isFinite(value) || Math.abs(value) > 1e15) safe = false;
-      return;
-    }
-    if (node.type === "OperatorNode" && (node.op === "^" || node.op === "**")) {
-      const exponent = literalNumber(node.args?.[1]);
-      if (exponent === null || Math.abs(exponent) > 10_000) safe = false;
-      return;
-    }
-    if (node.type !== "FunctionNode") return;
-    const args = node.args || [];
-    if (args.length > 200 || (aggregateFunctions.has(node.name) && args.length > 200)) {
-      safe = false; return;
-    }
-    if (node.name === "factorial") {
-      const n = literalNumber(args[0]);
-      if (n === null || !Number.isInteger(n) || n < 0 || n > 1000) safe = false;
-    } else if (node.name === "combinations" || node.name === "permutations") {
-      const n = literalNumber(args[0]);
-      const k = literalNumber(args[1]);
-      if (n === null || k === null || !Number.isInteger(n) || !Number.isInteger(k)
-          || n < 0 || n > 1000 || k < 0 || k > n) safe = false;
-    } else if (["exp", "cosh", "sinh", "tanh"].includes(node.name)) {
-      const n = literalNumber(args[0]);
-      if (n === null || Math.abs(n) > 1000) safe = false;
-    } else if (node.name === "pow") {
-      const exponent = literalNumber(args[1]);
-      if (exponent === null || Math.abs(exponent) > 10_000) safe = false;
-    }
-  });
-  return safe;
+function allowedNode(node, parent, conversion) {
+  const args = node.args || [];
+  switch (node.type) {
+    case "ConstantNode": return Math.abs(Number(node.value)) <= 1e15;
+    case "ParenthesisNode": return true;
+    case "SymbolNode": return (parent?.type === "FunctionNode" && parent.fn === node)
+      || conversion || constants.has(node.name);
+    case "OperatorNode":
+      if (node.op !== "^" && node.op !== "**") return true;
+      return boundedLiteral(args[1], 10_000);
+    case "FunctionNode":
+      if (!functions.has(node.name) || args.length > 200) return false;
+      if (node.name === "pow") return boundedLiteral(args[1], 10_000);
+      if (["exp", "cosh", "sinh", "tanh"].includes(node.name)) return boundedLiteral(args[0], 1000);
+      if (["factorial", "combinations", "permutations"].includes(node.name)) {
+        const count = literalNumber(args[0]);
+        if (!Number.isInteger(count) || count < 0 || count > 1000) return false;
+        if (node.name === "factorial") return true;
+        const k = literalNumber(args[1]);
+        return Number.isInteger(k) && k >= 0 && k <= count;
+      }
+      return true;
+    default: return false;
+  }
+}
+
+function boundedLiteral(node, bound) {
+  const value = literalNumber(node);
+  return value !== null && Math.abs(value) <= bound;
 }
 
 function emit(value) {
@@ -117,27 +108,6 @@ function arithmeticExpression(text) {
   return functionMatch ? functionMatch[0] : null;
 }
 
-function safeExpression(expression, conversion) {
-  let safe = true;
-  const tree = parse(expression);
-  tree.traverse((node, path, parent) => {
-    if (!safe) return;
-    if (node.type === "ConstantNode" || node.type === "OperatorNode"
-        || node.type === "ParenthesisNode") return;
-    if (node.type === "FunctionNode") {
-      if (!functions.has(node.name)) safe = false;
-      return;
-    }
-    if (node.type === "SymbolNode") {
-      if (parent && parent.type === "FunctionNode" && parent.fn === node) return;
-      if (!conversion && !constants.has(node.name)) safe = false;
-      return;
-    }
-    safe = false;
-  });
-  return safe;
-}
-
 function calculate(input) {
   const text = String(input || "").trim();
   if (text === "" || text.length > 500) return null;
@@ -150,10 +120,15 @@ function calculate(input) {
   // two values remains mathjs modulo.
   expression = expression.replace(/(\d+(?:\.\d+)?)%(?!\s*\d)/g, "($1 / 100)");
   try {
-    const tree = parse(expression);
-    if (!safeExpression(expression, Boolean(conversion)) || !resourceSafe(tree)) return null;
-    const value = evaluate(expression, new Map());
-    const answer = format(value, { precision: 14 });
+    const tree = math.parse(expression);
+    let nodes = 0;
+    let safe = true;
+    tree.traverse((node, path, parent) => {
+      safe = safe && ++nodes <= 120 && allowedNode(node, parent, Boolean(conversion));
+    });
+    if (!safe) return null;
+    const value = tree.evaluate(new Map());
+    const answer = math.format(value, { precision: 14 });
     if ((typeof value === "number" && !Number.isFinite(value))
         || !answer || /^(?:NaN|-?Infinity)$/.test(answer) || answer.length > 240) return null;
     const display = tree.toString({ parenthesis: "auto" });
