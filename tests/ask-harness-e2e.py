@@ -121,6 +121,8 @@ IpcHandler {
   required property ListView menu
   required property ListView files
   required property var conversation
+  required property var anchor
+  property real interruptedY: -1
 
   property WindowInput input: WindowInput {}
   property Flickable view: transcript
@@ -147,9 +149,36 @@ IpcHandler {
     return String(view.contentY)
   }
 
+  function releaseBeforeTailUpdate(): string {
+    stroke(-16)
+    input.wheel(view, Qt.point(0, -8), Qt.point(0, -8), Qt.ScrollUpdate)
+    input.wheel(view, Qt.point(0, 5), Qt.point(0, 0), Qt.ScrollEnd)
+    // A tail update in this same event turn must already yield to the
+    // release animation. A delayed fallback alone would snap to the bottom.
+    conversation.scrollToEnd()
+    return String(view.contentY)
+  }
+  function selectBeforeRelease(): string {
+    const position = stroke(-180)
+    input.key(view, "Down")
+    return position
+  }
+
+  function interruptAnchor(): void {
+    anchor.started.connect(touchAnchor)
+    conversation.anchorPrompt(0)
+  }
+  function touchAnchor() {
+    anchor.started.disconnect(touchAnchor)
+    Qt.callLater(function() {
+      // A one-pixel touch takes control without introducing a coast of its own.
+      if (anchor.running) interruptedY = Number(stroke(1))
+    })
+  }
+
   function state(): string {
     const top = view.contentY, bottom = top + view.height
-    let result = { x: view.contentX, y: top, min: view.originY,
+    let result = { x: view.contentX, y: top, min: view.originY, interruptedY,
       max: view.originY + Math.max(0, view.contentHeight - view.height) }
     if (view !== transcript) {
       // Read instantiated delegates and painted shortcut hints independently
@@ -387,7 +416,7 @@ class AskHarness(unittest.TestCase):
         with (self.app / "qmldir").open("a") as qmldir:
             qmldir.write("ScrollDriver 1.0 ScrollDriver.qml\n")
         self.hook("Conversation.qml", "  id: root\n",
-                  "  ScrollDriver { conversation: root; transcript: surface; menu: inlineResults; files: fileList }\n")
+                  "  ScrollDriver { conversation: root; anchor: anchorScroll; transcript: surface; menu: inlineResults; files: fileList }\n")
         # Substitute search data, leaving query handling, delegates and actions
         # in the shipped QML. Record which path the selected shortcut opened.
         (self.app / "bridge/files.js").write_text("""
@@ -529,6 +558,18 @@ createInterface({input: process.stdin}).on('line', line => {
         self.assertAlmostEqual(sampled, top + 24, delta=1)
         expect(lambda s: s["y"] > sampled + 8, "the transcript to coast after release")
 
+        start_at_top()
+        released = float(scroll("releaseBeforeTailUpdate"))
+        self.assertAlmostEqual(released, top + 24, delta=1)
+        expect(lambda s: s["y"] > released + 8, "the explicit release to continue moving")
+        scroll("stroke", -100000)
+        expect(lambda s: abs(s["y"] - s["max"]) <= 1, "the end of the transcript")
+        time.sleep(0.15)
+        scroll("interruptAnchor")
+        touched = expect(lambda s: s["interruptedY"] > top + 100, "wheel input during the glide")
+        time.sleep(0.45)  # past the anchor's original landing time
+        self.assertAlmostEqual(state()["y"], touched["interruptedY"], delta=1)
+
         # Each result shortcut opens its path and dismisses the overlay.
         for kind in ("menu", "files"):
             with self.subTest(kind=kind):
@@ -544,14 +585,22 @@ createInterface({input: process.stdin}).on('line', line => {
                 bottom = float(scroll("stroke", -100000))
                 self.assertAlmostEqual(bottom, state()["max"], delta=1)
                 top = start_at_top()
+                if kind == "files":
+                    selected_at = float(scroll("selectBeforeRelease"))
+                    self.assertAlmostEqual(selected_at, top + 180, delta=1)
+                    numbered = expect(lambda s: s["first"] > 0 and s["secondShortcut"] >= 0,
+                                      "numbered rows after Down cancels the pending release")
+                    self.assertEqual(numbered["current"], numbered["first"])
+                    self.assertAlmostEqual(numbered["y"], selected_at, delta=1)
+                    start_at_top()
                 scroll("key", "Ctrl+J")
                 expect(lambda s: s["y"] > top + 5, "Ctrl+J to scroll the list")
                 start_at_top()
                 scroll("notch", 0, -1)
                 expect(lambda s: s["y"] > top + 5, "a click-wheel notch to scroll the list")
                 start_at_top()
-                sampled = float(scroll("stroke", -100))
-                self.assertAlmostEqual(sampled, top + 100, delta=1)
+                sampled = float(scroll("stroke", -400))
+                self.assertAlmostEqual(sampled, top + 400, delta=1)
                 expect(lambda s: s["y"] > sampled + 15, "the list to coast")
                 scroll("key", "Down")
                 settled = expect(lambda s: s["first"] > 0 and s["secondShortcut"] >= 0,
