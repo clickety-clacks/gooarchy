@@ -139,13 +139,12 @@ fn require_packages(packages: &[String], usage: &str) -> Result<(), Failure> {
 }
 
 fn all_installed(packages: &[String], runner: &Runner) -> Result<bool, Failure> {
-    for package in packages {
-        let result = runner.output("pacman", &command_args(&["-Q", "--", package]))?;
-        if !result.status.success() {
-            return Ok(false);
-        }
+    if packages.is_empty() {
+        return Ok(true);
     }
-    Ok(true)
+    let mut query = command_args(&["-Q", "--"]);
+    query.extend(strings(packages));
+    Ok(runner.output("pacman", &query)?.status.success())
 }
 
 fn install_official(
@@ -792,7 +791,10 @@ mod tests {
     #[test]
     fn present_requires_every_requested_package_and_missing_means_any_absent() {
         let fixture = Fixture::new();
-        fixture.command("pacman", "[ \"$3\" = present ]");
+        fixture.command(
+            "pacman",
+            "shift 2; for pkg do [ \"$pkg\" = present ] || exit 1; done",
+        );
         let runner = Runner::in_path(fixture.0.clone());
         let packages = vec!["present".to_owned(), "absent".to_owned()];
         assert!(!all_installed(&packages, &runner).unwrap());
