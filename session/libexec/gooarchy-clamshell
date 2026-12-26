@@ -63,10 +63,18 @@ OUTPUTS=$("$OUTPUT" list) || exit 1
 
 # A failed disable needs a fresh query about the original panel, even if the output order changes.
 internal_enabled() {
+  if [[ -n $panel_on ]]; then
+    [[ $panel_on == true ]]
+    return
+  fi
   jq -e --arg name "$INTERNAL" '.[] | select(.name == $name and .enabled == true)' <<<"$OUTPUTS" >/dev/null
 }
 
 external_active() {
+  if [[ -n $external_on ]]; then
+    [[ $external_on == true ]]
+    return
+  fi
   jq -e --arg internal "$INTERNAL_NAME" \
     '.[] | select(.name | test($internal) | not) | select(.enabled == true)' <<<"$OUTPUTS" >/dev/null
 }
@@ -80,11 +88,11 @@ if snapshot=$(jq -ers --arg internal "$INTERNAL_NAME" '
   | [any(.[]; .name == $panel and .enabled == true),
      any(.[]; (.name | test($internal) | not) and .enabled == true), $panel] | join(" ")
 ' <<<"$OUTPUTS" 2>/dev/null); then
-  read -r panel_on external_on INTERNAL <<<"$snapshot"
+  IFS=' ' read -r panel_on external_on INTERNAL <<<"$snapshot"
 else
   INTERNAL=$(jq -r --arg internal "$INTERNAL_NAME" '.[] | select(.name | test($internal)).name' <<<"$OUTPUTS" | head -n 1)
-  panel_on=internal_enabled
-  external_on=external_active
+  panel_on=
+  external_on=
 fi
 if [[ -n $INTERNAL && ! $INTERNAL =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "Refusing unsafe internal monitor name" >&2
@@ -112,11 +120,12 @@ external_connected() {
   return 1
 }
 
-if laptop_closed && external_connected && "$external_on"; then
-  [[ -n $INTERNAL ]] && "$panel_on" || exit 0
+if laptop_closed && external_connected && external_active; then
+  [[ -n $INTERNAL ]] && internal_enabled || exit 0
   printf '%s\n' "$INTERNAL" >"$CLAMSHELL_FLAG"
   if ! "$OUTPUT" set "$INTERNAL" --off >/dev/null; then
     echo "gooarchy-clamshell: could not turn $INTERNAL off" >&2
+    panel_on=
     OUTPUTS=$("$OUTPUT" list) && internal_enabled && rm -f "$CLAMSHELL_FLAG"
     exit 1
   fi
@@ -125,10 +134,10 @@ fi
 
 [[ -n $INTERNAL ]] || exit 0
 # Honor the user's choice while docked. Keep the record on a failed restore for the next run.
-if [[ ! -f $CLAMSHELL_FLAG ]] && { "$panel_on" || "$external_on"; }; then
+if [[ ! -f $CLAMSHELL_FLAG ]] && { internal_enabled || external_active; }; then
   exit 0
 fi
-if ! "$panel_on" && ! "$OUTPUT" set "$INTERNAL" --on >/dev/null; then
+if ! internal_enabled && ! "$OUTPUT" set "$INTERNAL" --on >/dev/null; then
   echo "gooarchy-clamshell: could not turn $INTERNAL on; trying again at the next lid change" >&2
   exit 1
 fi
