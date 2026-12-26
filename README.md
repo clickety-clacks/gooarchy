@@ -253,6 +253,16 @@ In order:
 
 ## Creating a subproject
 
+On a fleet client, `make check`, the host-safe check used by the PR and merge-group workflow,
+automatically runs `make setup` when `ORG_E2E_RUNNER` is set or `org-e2e` is
+on PATH. To prepare a checkout without running the checks, use `make setup`.
+
+To declare an independent component, commit its executable native journey at
+`components/<name>/tests/e2e/run`. Checkout setup finds these entries in
+the selected Git revision, creates a harness alongside each component, and
+stages its native command to run from the repository root. Component names
+may include nested directories. Other directories are left alone.
+
 Run `tools/setup-subproject` with no arguments during fleet checkout setup to
 prepare the distro at the repository root, Ask at `ask/`, and the CLI workspace
 at `system-tools/`. You can prepare these harnesses before reserving a VM.

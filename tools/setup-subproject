@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 runner=${ORG_E2E_RUNNER:-$(command -v org-e2e || :)}
 : "${runner:?Set ORG_E2E_RUNNER or install org-e2e on PATH}"
+rev=$(git -C "$root" rev-parse --verify --end-of-options "${GOOARCHY_REVISION:-HEAD}^{commit}")
 if (($# == 0)); then
   # The distribution lives at the repository root. Its separately maintained
   # application and CLI workspace carry their own native source manifests.
@@ -14,13 +15,19 @@ if (($# == 0)); then
     component=${component%%/*}
     "$0" "$root/$component" "$component"
   done
+  # A committed native entry declares an independent component on checkout.
+  while IFS= read -r -d '' entry; do
+    case "$entry" in
+      components/*/tests/e2e/run)
+        "$0" "$root/${entry%/tests/e2e/run}" -- "./$entry" ;;
+    esac
+  done < <(git -C "$root" ls-tree -rz --name-only "$rev" -- components)
   exit 0
 fi
 project=${1:?Usage: tools/setup-subproject DIRECTORY [ask|system-tools|distro|-- COMMAND ...]}
 shift
 profile=${1:-$(basename -- "$project")}
 if (($#)); then shift; fi
-rev=$(git -C "$root" rev-parse --verify --end-of-options "${GOOARCHY_REVISION:-HEAD}^{commit}")
 setup=(python3 "$runner" setup "$project")
 source_args=(--repo "$root" --rev "$rev")
 
@@ -46,7 +53,11 @@ fi
 image=${GOOARCHY_TEST_IMAGE-}
 sha=${GOOARCHY_VM_IMAGE_SHA256-}
 if [[ $profile == ask ]]; then
-  exec "${setup[@]}" "${source_args[@]}" --path ask --path tests/ask-harness-e2e.py --path system-tools \
+  paths=(--path ask --path tests/ask-harness-e2e.py --path system-tools)
+  if git -C "$root" cat-file -e "$rev:tests/ask-calculator-e2e.py" 2>/dev/null; then
+    paths+=(--path tests/ask-calculator-e2e.py)
+  fi
+  exec "${setup[@]}" "${source_args[@]}" "${paths[@]}" \
     -- bash -c "$(cat "$root/tools/e2e/ask-vm")" ask-vm "$image" "$sha"
 fi
 

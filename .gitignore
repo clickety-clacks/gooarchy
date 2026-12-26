@@ -12,3 +12,5 @@ target/
 /ask/org-e2e/journey.sh
 /system-tools/org-e2e/run
 /system-tools/org-e2e/journey.sh
+/components/**/org-e2e/run
+/components/**/org-e2e/journey.sh
