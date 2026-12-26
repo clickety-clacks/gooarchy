@@ -7,7 +7,9 @@ stand-ins, so no account, network or model is used.
 
   tests/ask-harness-e2e.py [--screenshots DIR]
 
-Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). Set
+Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). The
+scroll journey also builds a Qt input plugin with c++, pkg-config and Qt 6
+Quick, Qml and Test. Set
 GOOARCHY_AGENT_BIN or ASK_NODE_MODULES to reuse a built tool or installed bridge
 dependencies. Run it on a test machine, not one in daily use.
 """
@@ -105,6 +107,117 @@ IpcHandler {
     return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
   }
 }
+'''
+
+# Kept with the driver so the single-script Arch journey can stage it.
+SCROLL_DRIVER = r'''
+import QtQuick
+import Quickshell.Io
+import AskTestInput 1.0
+
+IpcHandler {
+  target: "scroll"
+  required property Flickable transcript
+  required property ListView menu
+  required property ListView files
+  required property var conversation
+
+  property WindowInput input: WindowInput {}
+  property Flickable view: transcript
+
+  function showList(kind: string): void {
+    if (kind === "menu") {
+      conversation.enterSearchMode("files", "result")
+      view = menu
+    } else {
+      conversation.openFileBrowser("files", "result")
+      view = files
+    }
+  }
+
+  // The transcript normally wraps at its viewport width. Supply overflowing
+  // content to make a horizontal notch's destination observable.
+  function widen(): void { transcript.contentWidth = transcript.width * 2 }
+  function key(chord: string): void { input.key(view, chord) }
+  function notch(x: int, y: int): void {
+    input.wheel(view, Qt.point(0, 0), Qt.point(x * 120, y * 120), Qt.NoScrollPhase)
+  }
+  function stroke(dy: int): string {
+    input.wheel(view, Qt.point(0, dy), Qt.point(0, 0), Qt.ScrollBegin)
+    return String(view.contentY)
+  }
+
+  function state(): string {
+    const top = view.contentY, bottom = top + view.height
+    let result = { x: view.contentX, y: top, min: view.originY,
+      max: view.originY + Math.max(0, view.contentHeight - view.height) }
+    if (view !== transcript) {
+      // Read instantiated delegates and painted shortcut hints independently
+      // of Ask's visible-range calculation.
+      result.count = view.count
+      result.current = view.currentIndex
+      result.first = -1
+      result.secondShortcut = -1
+      for (const row of view.contentItem.children) {
+        if (row.index === undefined || row.y < top - 0.5 || row.y + row.height > bottom + 0.5) continue
+        if (result.first < 0 || row.index < result.first) result.first = row.index
+        for (const child of row.children) {
+          if (child.visible && child.text === "Ctrl+2") {
+            result.secondShortcut = row.index
+            result.path = row.modelData.absolutePath || row.modelData.path
+          }
+        }
+      }
+    }
+    return JSON.stringify(result)
+  }
+
+  // A header creates a real, nonzero ListView origin. Check it through
+  // wheel input without substituting scroll bounds or positioning methods.
+  property Component header: Component { Item { height: 64 } }
+  function addHeader(): void { view.header = header }
+}
+'''
+
+WINDOW_INPUT = r'''
+// Deliver input to the real Quick window so hit testing, focus and WheelHandler
+// all run. Qt Quick Test's mouseWheel helper only supplies angle deltas.
+#include <QCoreApplication>
+#include <QKeySequence>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTest>
+#include <QWheelEvent>
+#include <qqml.h>
+
+class WindowInput : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void wheel(QQuickItem *view, QPoint pixels, QPoint angles, int phase) {
+        auto *window = view->window();
+        const auto center = view->boundingRect().center();
+        const auto pos = view->mapToScene(center);
+        QWheelEvent event(pos, view->mapToGlobal(center), pixels, angles,
+                          Qt::NoButton, Qt::NoModifier, Qt::ScrollPhase(phase), false);
+        QCoreApplication::sendEvent(window, &event);
+    }
+
+    Q_INVOKABLE void key(QQuickItem *view, const QString &sequence) {
+        const auto chord = QKeySequence::fromString(sequence, QKeySequence::PortableText)[0];
+        QTest::keyClick(view->window(), chord.key(), chord.keyboardModifiers());
+    }
+};
+
+class InputPlugin : public QQmlExtensionPlugin {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
+    void registerTypes(const char *uri) override {
+        qmlRegisterType<WindowInput>(uri, 1, 0, "WindowInput");
+    }
+};
+
+#include "input.moc"
 '''
 
 HARNESS = r'''#!/bin/sh
@@ -255,6 +368,38 @@ class AskHarness(unittest.TestCase):
         self.until(lambda: list(self.runtime.glob("wayland-?")), "the compositor")
         self.env["WAYLAND_DISPLAY"] = next(self.runtime.glob("wayland-?")).name
 
+    def enable_scroll_driver(self):
+        module = self.base / "imports/AskTestInput"
+        module.mkdir(parents=True)
+        (module / "qmldir").write_text("module AskTestInput\nplugin windowinput\n")
+        (module / "input.cpp").write_text(WINDOW_INPUT)
+        libexec = subprocess.check_output(
+            ["pkg-config", "--variable=libexecdir", "Qt6Core"], text=True).strip()
+        packages = ["Qt6Quick", "Qt6Test"]
+        flags = subprocess.check_output(["pkg-config", "--cflags", *packages], text=True).split()
+        libs = subprocess.check_output(["pkg-config", "--libs", *packages], text=True).split()
+        subprocess.run([Path(libexec) / "moc", *flags, "input.cpp", "-o", "input.moc"],
+                       cwd=module, check=True)
+        subprocess.run(["c++", "-std=c++17", "-shared", "-fPIC", "input.cpp",
+                        "-o", "libwindowinput.so", *flags, *libs], cwd=module, check=True)
+        self.env["QML_IMPORT_PATH"] = str(module.parent)
+        (self.app / "ScrollDriver.qml").write_text(SCROLL_DRIVER)
+        with (self.app / "qmldir").open("a") as qmldir:
+            qmldir.write("ScrollDriver 1.0 ScrollDriver.qml\n")
+        self.hook("Conversation.qml", "  id: root\n",
+                  "  ScrollDriver { conversation: root; transcript: surface; menu: inlineResults; files: fileList }\n")
+        # Substitute search data, leaving query handling, delegates and actions
+        # in the shipped QML. Record which path the selected shortcut opened.
+        (self.app / "bridge/files.js").write_text("""
+import { createInterface } from 'node:readline'
+const rows = Array.from({length: 120}, (_, i) => ({ name: 'Result ' + i, path: '/fixture/' + i }))
+createInterface({input: process.stdin}).on('line', line => {
+  const {id, query} = JSON.parse(line)
+  console.log(JSON.stringify({id, rows: query === 'result' ? rows : [], complete: true}))
+})
+""")
+        self.script("xdg-open", '#!/bin/sh\nprintf "%s\\n" "$1" >> "$E2E/opened"\n')
+
     def script(self, name, text):
         path = self.bin / name
         path.write_text(text)
@@ -299,8 +444,8 @@ class AskHarness(unittest.TestCase):
         self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
 
-    def ipc(self, *args, check=True):
-        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", "e2e", *args],
+    def ipc(self, *args, check=True, target="e2e"):
+        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", target, *args],
                                 env=self.env, capture_output=True, text=True)
         if result.returncode:
             if check:
@@ -344,6 +489,85 @@ class AskHarness(unittest.TestCase):
     def tearDown(self):
         # Every harness command outside the status and login ones is a failure.
         self.assertFalse((self.base / "unexpected").exists(), self.logs())
+
+    def test_scroll_transcript_then_navigate_results(self):
+        self.enable_scroll_driver()
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.launch()
+
+        def scroll(action, *args):
+            return self.ipc(action, *map(str, args), target="scroll")
+
+        def state():
+            return json.loads(scroll("state"))
+
+        def expect(predicate, description):
+            def observed():
+                current = state()
+                return current if predicate(current) else None
+            return self.until(observed, description)
+
+        def start_at_top():
+            scroll("stroke", 100000)
+            expect(lambda s: abs(s["y"] - s["min"]) <= 1, "the top of the viewport")
+            time.sleep(0.15)  # release the pixel gesture at the boundary
+            return state()["y"]
+
+        self.send("scrollback " * 260)
+        self.see("heard scrollback")
+        expect(lambda s: s["max"] > 600, "a transcript taller than the card")
+        top = start_at_top()
+        scroll("key", "PageDown")
+        expect(lambda s: s["y"] > top + 8, "PageDown to scroll the transcript")
+        start_at_top()
+        scroll("widen")
+        scroll("notch", -1, -1)
+        expect(lambda s: s["x"] > 20 and s["y"] > top + 20, "both axes of a transcript notch")
+        start_at_top()
+        sampled = float(scroll("stroke", -24))
+        self.assertAlmostEqual(sampled, top + 24, delta=1)
+        expect(lambda s: s["y"] > sampled + 8, "the transcript to coast after release")
+
+        # Each result shortcut opens its path and dismisses the overlay.
+        for kind in ("menu", "files"):
+            with self.subTest(kind=kind):
+                if kind == "menu":
+                    self.ipc("toggle")  # close the long transcript
+                self.ipc("toggle")
+                self.until(lambda: self.ipc("promptFocused") == "true", "the new prompt")
+                scroll("showList", kind)
+                expect(lambda s: s.get("count", 0) >= 120 and s["secondShortcut"] >= 0,
+                       "the scrollable results and their shortcut labels")
+                scroll("addHeader")
+                expect(lambda s: abs(s["min"]) > 1, "a nonzero list origin")
+                bottom = float(scroll("stroke", -100000))
+                self.assertAlmostEqual(bottom, state()["max"], delta=1)
+                top = start_at_top()
+                scroll("key", "Ctrl+J")
+                expect(lambda s: s["y"] > top + 5, "Ctrl+J to scroll the list")
+                start_at_top()
+                scroll("notch", 0, -1)
+                expect(lambda s: s["y"] > top + 5, "a click-wheel notch to scroll the list")
+                start_at_top()
+                sampled = float(scroll("stroke", -100))
+                self.assertAlmostEqual(sampled, top + 100, delta=1)
+                expect(lambda s: s["y"] > sampled + 15, "the list to coast")
+                scroll("key", "Down")
+                settled = expect(lambda s: s["first"] > 0 and s["secondShortcut"] >= 0,
+                                 "numbered rows after the selection interrupts the coast")
+                self.assertEqual(settled["current"], settled["first"])
+                time.sleep(0.2)
+                self.assertAlmostEqual(state()["y"], settled["y"], delta=1)
+                self.assertEqual(settled["secondShortcut"], settled["first"] + 1)
+                scroll("key", "Ctrl+2")
+                self.assertEqual(state()["current"], settled["secondShortcut"])
+                scroll("key", "Ctrl+2" if kind == "menu" else "Return")
+                opened = self.base / "opened"
+                self.until(lambda: opened.exists() and opened.read_text().splitlines()[-1:] == [settled["path"]],
+                           "the file marked Ctrl+2 to open")
+                opened.unlink()
+                self.until(lambda: self.ipc("overlay") == "hidden", "the results to close")
 
     def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
         for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
