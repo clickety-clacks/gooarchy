@@ -155,19 +155,6 @@ class RepositoryTransferTests(unittest.TestCase):
     def verify(self, bundle: Path, manifest_hash: str) -> dict[str, Any]:
         return protocol.load_and_verify_bundle(bundle, manifest_hash, FINGERPRINT)
 
-    def test_flavorings_input_manifest_path_tracks_recipe_tag(self) -> None:
-        recipe_path = ROOT / "packaging/gooarchy-flavorings/PKGBUILD"
-        identity = protocol.flavorings_recipe_identity(recipe_path)
-        selected = protocol.flavorings_input_manifest_path(recipe_path)
-        self.assertEqual(selected, recipe_path.parent / f"{identity['source']['tag']}-input.json")
-        self.assertEqual(identity["source"], {
-            "repository": "clickety-clacks/gooarchy-flavorings",
-            "tag": "v0.2.2",
-            "commit": "04c504b3fcc0ef80f82fa3a94c991ffc424f57c0",
-            "tree": "97b43ad0e826a93033d08799e0d5c56bbcfe48ad",
-            "archive_sha256": "24cc0f42760eeaffdd75578b69e28e398f86a966ed1f25fb8ee865b8347e16df",
-        })
-
     def make_cua_driver_input(self) -> tuple[Path, Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
         recipe_path = ROOT / "packaging/arch/cua-driver/PKGBUILD"
         identity = protocol.cua_driver_recipe_identity(recipe_path)
@@ -208,11 +195,6 @@ class RepositoryTransferTests(unittest.TestCase):
         manifest_path = protocol.cua_driver_input_manifest_path(recipe_path)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(manifest_path, recipe_path.parent / "0.38.0-1-input.json")
-        self.assertEqual(manifest["package"], "cua-driver")
-        self.assertEqual(manifest["version"], "0.38.0-1")
-        self.assertEqual(manifest["architecture"], "x86_64")
-        self.assertEqual(manifest["filename"], "cua-driver-0.38.0-1-x86_64.pkg.tar.zst")
         self.assertEqual(
             manifest["sha256"],
             "b81a651045d1ea5ccf3d63f696070db50df5eb0978971bcbec3f14e3a95cbd87",

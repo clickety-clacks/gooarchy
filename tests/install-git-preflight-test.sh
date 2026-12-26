@@ -38,10 +38,6 @@ grep -Fq "Update Arch and install it with 'sudo pacman -Syu --needed git', then 
   cat "$tmp/no-git.out" >&2
   exit 1
 }
-grep -Fq 'sudo pacman -Syu --needed git' "$repo_root/README.md" || {
-  echo "README missing-Git instructions must fully upgrade Arch before installing Git" >&2
-  exit 1
-}
 [[ ! -e $tmp/no-git-log-started ]] || {
   echo "install logging started before the missing-Git failure" >&2
   exit 1

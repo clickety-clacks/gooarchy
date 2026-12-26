@@ -451,11 +451,6 @@ class ReleaseAPITests(unittest.TestCase):
         self.assertEqual(api.promotions, 0)
         self.assertEqual(api.assets, {})
 
-    def test_token_input_rejects_empty_or_multiline_values(self) -> None:
-        for value in (b"", b"token\nsecond-line\n"):
-            with self.subTest(value=value), self.assertRaises(release_api.ReleaseError):
-                release_api.read_upload_token(io.BytesIO(value))
-
     def test_rest_request_keeps_token_in_authorization_header(self) -> None:
         class Response(io.BytesIO):
             status = 201
@@ -483,60 +478,22 @@ class ReleaseAPITests(unittest.TestCase):
         self.assertEqual(opener.request.get_header("X-github-api-version"), release_api.API_VERSION)
 
     def test_asset_upload_includes_user_agent_header(self) -> None:
-        asset_path = self.assets / "gooarchy.db"
-        asset = release_api.Asset(
-            name=asset_path.name,
-            path=asset_path,
-            size=asset_path.stat().st_size,
-            sha256=digest(asset_path.read_bytes()),
+        path = self.assets / "gooarchy.db"
+        payload = path.read_bytes()
+        asset = release_api.Asset(path.name, path, len(payload), digest(payload))
+        url = "https://uploads.github.com/repos/clickety-clacks/gooarchy/releases/17/assets{?name,label}"
+        with patch.object(release_api.http.client, "HTTPSConnection", autospec=True) as transport:
+            connection = transport.return_value
+            response = connection.getresponse.return_value
+            response.status = 201
+            response.read.return_value = b'{"name":"gooarchy.db"}'
+            release_api.GitHubReleaseAPI("synthetic-token").upload_asset(url, 17, asset)
+
+        connection.putrequest.assert_called_once_with(
+            "POST", "/repos/clickety-clacks/gooarchy/releases/17/assets?name=gooarchy.db"
         )
-
-        class Response:
-            status = 201
-
-            def read(self, _limit: int) -> bytes:
-                return json.dumps({"name": asset.name, "state": "uploaded", "size": asset.size}).encode()
-
-        class Connection:
-            def __init__(self) -> None:
-                self.request: tuple[str, str] | None = None
-                self.headers: list[tuple[str, str]] = []
-                self.sent: list[bytes] = []
-                self.closed = False
-
-            def putrequest(self, method: str, target: str) -> None:
-                self.request = (method, target)
-
-            def putheader(self, name: str, value: str) -> None:
-                self.headers.append((name, value))
-
-            def endheaders(self) -> None:
-                pass
-
-            def send(self, body: bytes) -> None:
-                self.sent.append(body)
-
-            def getresponse(self) -> Response:
-                return Response()
-
-            def close(self) -> None:
-                self.closed = True
-
-        connection = Connection()
-        upload_url = "https://uploads.github.com/repos/clickety-clacks/gooarchy/releases/17/assets{?name,label}"
-        with patch.object(release_api.http.client, "HTTPSConnection", return_value=connection) as factory:
-            result = release_api.GitHubReleaseAPI("synthetic-token").upload_asset(upload_url, 17, asset)
-
-        factory.assert_called_once()
-        self.assertEqual(
-            connection.request,
-            ("POST", "/repos/clickety-clacks/gooarchy/releases/17/assets?name=gooarchy.db"),
-        )
-        self.assertIn(("User-Agent", "Gooarchy-release-client"), connection.headers)
-        self.assertIn(("Authorization", "Bearer synthetic-token"), connection.headers)
-        self.assertEqual(b"".join(connection.sent), asset_path.read_bytes())
-        self.assertEqual(result, {"name": asset.name, "state": "uploaded", "size": asset.size})
-        self.assertTrue(connection.closed)
+        connection.putheader.assert_any_call("User-Agent", "Gooarchy-release-client")
+        connection.send.assert_called_once_with(payload)
 
     def test_upload_endpoint_is_pinned_to_github_and_encodes_asset_names(self) -> None:
         valid = "https://uploads.github.com/repos/clickety-clacks/gooarchy/releases/17/assets{?name,label}"

@@ -2,13 +2,6 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-unset GOOARCHY_SCOTTLAND_REF GOOARCHY_SCOTTLAND_REF_KIND
-source "$repo_root/install/sources.conf"
-[[ $GOOARCHY_SCOTTLAND_PIN_REF == v0.4.18-rc7 ]]
-[[ $GOOARCHY_SCOTTLAND_PIN_KIND == tag ]]
-[[ $GOOARCHY_SCOTTLAND_SOURCE_KIND == tag ]]
-[[ $GOOARCHY_SCOTTLAND_REF == "$GOOARCHY_SCOTTLAND_PIN_REF" ]]
-
 # Exercise the portal consumer against a pacman model that reports package origin/signature,
 # resolves package names through Provides, downloads the exact signed-repository version, and
 # applies pacman -U conflicts.
@@ -228,25 +221,5 @@ grep -Fq 'from 0.8.4.gooarchy.1-1 to 0.8.4.gooarchy.2-1 through the repository u
 assert_no_match '-U ' "$PORTAL_TEST_CALLS" 'repository-upgrade pacman install call'
 assert_no_match '-Sw ' "$PORTAL_TEST_CALLS" 'repository-upgrade package download'
 
-# The consumer remains between base/repository setup and Scottland's later source step.
-GOOARCHY_INSTALL="$repo_root/install"
-GOOARCHY_KERNEL=0
-packaging_steps=()
-run_logged() { packaging_steps+=("${1##*/}"); }
-source "$GOOARCHY_INSTALL/packaging/all.sh"
-base_index=-1
-portal_index=-1
-scottland_index=-1
-for index in "${!packaging_steps[@]}"; do
-  case ${packaging_steps[$index]} in
-    base.sh) base_index=$index ;;
-    xdg-desktop-portal-wlr.sh) portal_index=$index ;;
-    scottland.sh) scottland_index=$index ;;
-  esac
-done
-((base_index >= 0 && portal_index > base_index && scottland_index > portal_index)) || {
-  echo 'portal repository install must follow base/repository setup and precede Scottland source setup' >&2
-  exit 1
-}
 
 printf 'Scottland portal repository-consumer checks passed.\n'

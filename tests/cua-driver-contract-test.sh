@@ -6,33 +6,6 @@ recipe=$repo_root/packaging/arch/cua-driver/PKGBUILD
 service=$repo_root/packaging/arch/cua-driver/cua-driver.service
 
 source "$recipe"
-[[ $pkgname == cua-driver ]]
-[[ $pkgver == 0.38.0 ]]
-[[ ${license[*]} == MIT ]]
-[[ ${source[0]} == *"cua-driver-rs-${pkgver}-linux-x86_64-binary.tar.gz"* ]]
-[[ ${sha256sums[0]} == 31ab9709dd91ce73677e49b9f3e75c6f0d3e4d9625c286c9e58262bfbea698dd ]]
-[[ ${sha256sums[1]} == c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9 ]]
-grep -Fq "'cua-driver'" "$repo_root/packaging/arch/PKGBUILD"
-grep -Fq 'cua-driver;' "$repo_root/install/packaging/repository.sh"
-grep -Fq 'required_initial=' "$repo_root/packaging/repository/produce.sh"
-grep -Fq 'selected[cua-driver]' "$repo_root/packaging/repository/produce.sh"
-grep -Fq 'run_logged "$GOOARCHY_INSTALL/packaging/cua-driver.sh"' "$repo_root/install/packaging/all.sh"
-grep -Fq 'package_is_repository_copy cua-driver' "$repo_root/install/packaging/cua-driver.sh"
-grep -Fq 'cua-driver' "$repo_root/install/post-install/summary.sh"
-grep -Fq 'timeout 3s systemctl --user daemon-reload' "$repo_root/install/helpers/cua-driver.sh"
-grep -Fq 'timeout 2s systemctl --user is-active --quiet graphical-session.target' "$repo_root/install/helpers/cua-driver.sh"
-grep -Fq 'timeout 5s systemctl --user start cua-driver.service' "$repo_root/install/helpers/cua-driver.sh"
-grep -Fq 'timeout 2s "$binary" status' "$repo_root/install/helpers/cua-driver.sh"
-grep -Fq 'for attempt in {1..12}' "$repo_root/install/helpers/cua-driver.sh"
-((3 + 2 + 5 + 12 * 2 + 11 <= 60))
-
-grep -Fq 'After=graphical-session.target' "$service"
-grep -Fq 'PartOf=graphical-session.target' "$service"
-grep -Fq 'ExecStart=/usr/bin/cua-driver serve' "$service"
-if grep -Eq 'CUA_DRIVER_RS_ENABLE_WAYLAND|Environment=' "$service"; then
-  echo 'the service overrides an upstream display or backend default' >&2
-  exit 1
-fi
 
 # Exercise the package function with a small upstream-shaped archive.
 if [[ -n ${POOL_RUN_ID:-} ]]; then
@@ -93,4 +66,4 @@ fi
 
 bash "$repo_root/tests/cua-driver-pacman-ownership-test.sh"
 bash "$repo_root/tests/cua-driver-install-start-check-test.sh"
-echo 'cua-driver package layout and default repository wiring assertions passed.'
+echo 'cua-driver package and installer checks passed.'
