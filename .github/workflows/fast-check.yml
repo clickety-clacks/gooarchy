@@ -39,6 +39,12 @@ jobs:
           bash tests/repository-scottland-source-test.sh
           bash tests/repository-strata-bootstrap-test.sh
           bash tests/install-git-preflight-test.sh
+      - name: Exercise Ask file and repository search
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fd-find
+          ln -s "$(command -v fdfind)" "$RUNNER_TEMP/fd"
+          PATH="$RUNNER_TEMP:$PATH" python3 tests/ask-file-search-e2e.py
       - name: Check update failure recovery
         run: cargo test --manifest-path system-tools/Cargo.toml -p gooarchy-update --locked
       - name: Test Gooarchy version entry points
