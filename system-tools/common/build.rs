@@ -33,7 +33,7 @@ fn watch_revision(git: &Path) {
         return;
     };
     if let Ok(name) = std::str::from_utf8(reference) {
-        let loose = git.join(name.trim_end());
+        let loose = git.join(name.trim_ascii_end());
         if std::fs::read(&loose).is_ok_and(|value| !value.starts_with(b"ref: ")) {
             println!("cargo:rerun-if-changed={}", loose.display());
             return;
