@@ -598,9 +598,8 @@ prepare_guest() {
          sudo sed -i -e "s|^#\\?CacheDir.*|CacheDir = /var/cache/pacman/vm-test/|" \
                      -e "s|^#\\?ParallelDownloads.*|ParallelDownloads = 3\\nDisableDownloadTimeout\\nDisableSandbox|" /etc/pacman.conf'
   guest 'grep -E "^(CacheDir|ParallelDownloads|DisableDownloadTimeout|DisableSandbox)" /etc/pacman.conf' >&2
-  # The cloud image is a minimal install; make sure its package databases are current before the
-  # installer runs, as a freshly installed system's would be.
-  guest "sudo $(guest_proxy_env) pacman -Sy --noconfirm >/dev/null"
+  # Follow the documented Git prerequisite on the minimal Arch image.
+  guest "sudo $(guest_proxy_env) pacman -Syu --needed --noconfirm git"
 }
 
 copy_checkout() {
