@@ -1,5 +1,8 @@
 # Run inside a reserved Linux VM host allocation.
 set -euo pipefail
+: "${1:?Set GOOARCHY_TEST_IMAGE and repeat setup before the VM run}"
+: "${2:?Set GOOARCHY_VM_IMAGE_SHA256 and repeat setup before the VM run}"
+: "${3:?Set GOOARCHY_VM_SSH_PORT and repeat setup before the Distro VM run}"
 pool=${ORG_E2E_POOL_ROOT:?Select the linux-vm platform}
 export GOOARCHY_VM_DIR="$pool/disks/$POOL_RUN_ID"
 export GOOARCHY_VM_IMAGE_URL="file://$pool/images/$1" GOOARCHY_VM_IMAGE_SHA256="$2"

@@ -255,7 +255,7 @@ In order:
 
 Run `tools/setup-subproject` with no arguments during fleet checkout setup to
 prepare the distro at the repository root, Ask at `ask/`, and the CLI workspace
-at `system-tools/`. Supply the VM image settings described below.
+at `system-tools/`. You can prepare these harnesses before reserving a VM.
 
 On a fleet submission client, run `tools/setup-subproject DIRECTORY` to create
 a component directory with its end-to-end harness. Set `ORG_E2E_RUNNER` to
@@ -271,9 +271,8 @@ Local edits to the generated journey and extra fixtures are preserved.
 | `tools/setup-subproject components/distro` | `sh org-e2e/run linux-vm --memory-mib 6144 --cpus 4 --seconds 10800` |
 
 Ask boots an Arch overlay and runs the private Wayfire session suite. Distro
-boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Both
-require the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
-`GOOARCHY_VM_IMAGE_SHA256` at setup. Distro also needs an available
+boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Before running either VM journey, repeat setup with the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
+`GOOARCHY_VM_IMAGE_SHA256` in the environment. Distro also needs an available
 loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools builds the CLI in a
 disposable Linux guest and checks launcher installation and removal.
 
@@ -282,3 +281,7 @@ For a new component, pass its native command, for example
 `tools/setup-subproject components/editor -- tests/editor/run` after committing
 the journey. The command runs at the root of the staged revision. Select the
 platform its dependencies require when invoking `org-e2e/run`.
+
+Setup captures the current fixture settings in the managed source and command
+bundle. After selecting or changing fixtures, rerun the same setup command.
+The refresh preserves custom journey scripts, launchers and extra input files.

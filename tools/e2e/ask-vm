@@ -1,5 +1,7 @@
 # Run Ask's native journey in a clean Arch guest on the reserved VM host.
 set -euo pipefail
+: "${1:?Set GOOARCHY_TEST_IMAGE and repeat setup before the VM run}"
+: "${2:?Set GOOARCHY_VM_IMAGE_SHA256 and repeat setup before the VM run}"
 pool=${ORG_E2E_POOL_ROOT:?Select the linux-vm platform}
 base="$pool/images/$1"
 printf '%s  %s\n' "$2" "$base" | sha256sum -c -
