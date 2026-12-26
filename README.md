@@ -285,7 +285,7 @@ when Cargo builds it. The Arch guest checks that commit before running the
 private Wayfire session suite. Distro
 boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Before running either VM journey, repeat setup with the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
 `GOOARCHY_VM_IMAGE_SHA256` in the environment. Distro also needs an available
-loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools builds the CLI in a
+loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools stages a shallow Git checkout of the selected commit, builds the CLI in a
 disposable Linux guest and checks launcher installation and removal.
 
 For a differently named directory, pass the profile as the second argument.

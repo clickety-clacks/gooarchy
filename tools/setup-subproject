@@ -44,25 +44,22 @@ else
 fi
 git -C "$root" cat-file -e "$rev:$entry"
 
-if [[ $profile == system-tools ]]; then
-  exec "${setup[@]}" "${source_args[@]}" -- bash -c \
-    'export PATH="$HOME/.cargo/bin:$PATH"; exec tests/e2e/system-tools/run'
-fi
-
 # Both VM profiles use an immutable backing image selected by the test fleet.
 image=${GOOARCHY_TEST_IMAGE-}
 sha=${GOOARCHY_VM_IMAGE_SHA256-}
-# Both the Ask agent build and the distro installer read HEAD from the source.
+# The CLI build (Ask and System Tools) and the distro installer read HEAD from the source.
 # Fetch into a fresh repository so the guest receives no contributor Git config.
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git init -q --template= "$tmp/source"
 fetch=(git -C "$tmp/source" -c protocol.file.allow=always fetch -q --update-shallow --no-tags --no-write-fetch-head)
-if [[ $profile == ask ]]; then
+if [[ $profile != distro ]]; then
   "${fetch[@]}" --depth=1 "$root" "$rev"
+fi
+if [[ $profile == ask ]]; then
   git -C "$tmp/source" sparse-checkout set --no-cone \
     '/ask/' '/system-tools/' '/tests/ask-harness-e2e.py' '/tests/ask-calculator-e2e.py'
-else
+elif [[ $profile == distro ]]; then
   "${fetch[@]}" "$root" "$rev:refs/heads/journey"
 fi
 # Packaging builds its source bundle from the entire ancestry of this commit.
@@ -81,6 +78,11 @@ fi
 git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
 rm -rf -- "$tmp/source/.git/logs"
 tar -C "$tmp/source" -cf "$tmp/source.tar" .
+if [[ $profile == system-tools ]]; then
+  "${setup[@]}" --archive "$tmp/source.tar" -- bash -c \
+    'export PATH="$HOME/.cargo/bin:$PATH"; exec tests/e2e/system-tools/run'
+  exit 0
+fi
 if [[ $profile == ask ]]; then
   "${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/ask-vm")" \
     ask-vm "$image" "$sha" "$rev"
