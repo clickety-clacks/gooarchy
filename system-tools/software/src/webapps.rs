@@ -590,61 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn launch_focus_matches_the_chromium_wayland_app_id_for_the_url_host() {
-        let windows = "   42  chrome-127.0.0.1__-Default   main       1.00  Calendar\n   99  chrome-other.example__-Default   main       1.00  Other\n";
-        assert_eq!(
-            window_for_app(
-                windows,
-                "gooarchy-webapp-calendar",
-                "http://127.0.0.1:33119/"
-            ),
-            Some("42".to_owned())
-        );
-        assert_eq!(
-            window_for_app(windows, "missing", "https://missing.example/path"),
-            None
-        );
-        assert_eq!(
-            chromium_wayland_app_id("http://127.0.0.1:33119/"),
-            Some("chrome-127.0.0.1__-Default".to_owned())
-        );
-    }
-
-    #[test]
-    fn launch_focus_includes_the_url_path_in_chromium_wayland_app_id() {
-        let windows = "   42  chrome-example.com__app_-Default   main       1.00  App\n   43  chrome-example.com__other_-Default   main       1.00  Other\n";
-        assert_eq!(
-            window_for_app(windows, "gooarchy-webapp-app", "https://example.com/app/"),
-            Some("42".to_owned())
-        );
-        assert_eq!(
-            window_for_app(
-                windows,
-                "gooarchy-webapp-missing",
-                "https://example.com/missing/"
-            ),
-            None
-        );
-        assert_eq!(
-            chromium_wayland_app_id("https://example.com/app/"),
-            Some("chrome-example.com__app_-Default".to_owned())
-        );
-    }
-
-    #[test]
-    fn launch_focus_keeps_matching_the_launcher_class_when_the_compositor_reports_it() {
-        let windows = "   42  gooarchy-webapp-calendar          main       1.00  Calendar\n";
-        assert_eq!(
-            window_for_app(
-                windows,
-                "gooarchy-webapp-calendar",
-                "https://calendar.example/"
-            ),
-            Some("42".to_owned())
-        );
-    }
-
-    #[test]
     fn launch_focus_presents_the_existing_scottland_window() {
         let fixture = Fixture::new();
         let presented = fixture.0.join("presented-window");

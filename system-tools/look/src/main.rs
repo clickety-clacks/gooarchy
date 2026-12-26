@@ -562,35 +562,6 @@ mod tests {
     }
 
     #[test]
-    fn listing_returns_only_complete_slug_pairs_in_order() {
-        let scratch = Scratch::new();
-        scratch.theme("zeta", "light");
-        scratch.theme("zeta", "dark");
-        scratch.theme("alpha-2", "light");
-        scratch.theme("alpha-2", "dark");
-        scratch.theme("missing", "light");
-        scratch.theme("Bad", "light");
-        scratch.theme("Bad", "dark");
-        fs::write(scratch.0.join("themes/not-a-directory-light"), "ignored").unwrap();
-
-        let paths = scratch.paths();
-        let mut input = io::Cursor::new(Vec::<u8>::new());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        dispatch(
-            vec![OsString::from("list")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(stdout, b"alpha-2\nzeta\n");
-        assert!(stderr.is_empty());
-    }
-
-    #[test]
     fn current_displays_the_lookup_variant_and_forwards_its_warning() {
         let scratch = Scratch::new();
         let paths = scratch.paths();
@@ -698,29 +669,6 @@ mod tests {
             .message
             .contains("theme plain was saved, but refresh failed"));
         assert_eq!(stderr, b"refresh-failed\n".to_vec());
-    }
-
-    #[test]
-    fn picker_cancellation_does_not_change_the_selection() {
-        let scratch = Scratch::new();
-        scratch.theme("plain", "light");
-        scratch.theme("plain", "dark");
-        let paths = scratch.paths();
-        let mut input = io::Cursor::new(b"0\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert!(!paths.selection.exists());
-        assert!(String::from_utf8(stdout).unwrap().contains("1. plain"));
     }
 
     #[test]

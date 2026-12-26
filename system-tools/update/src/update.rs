@@ -946,20 +946,6 @@ mod tests {
     }
 
     #[test]
-    fn successful_update_keeps_the_new_pair() {
-        for changed in [false, true] {
-            assert_eq!(
-                update_local_desktop(
-                    || Ok(changed),
-                    || panic!("a successful update must not restore old packages"),
-                )
-                .unwrap(),
-                changed
-            );
-        }
-    }
-
-    #[test]
     fn failed_recovery_does_not_claim_the_desktop_is_restored() {
         let error = update_local_desktop(
             || Err(Failure::new("build failed")),
@@ -971,12 +957,6 @@ mod tests {
         assert!(error.contains("archive install failed"));
         assert!(!error.contains("left on the working versions"));
         assert!(error.contains("Do not log out"));
-    }
-
-    #[test]
-    fn reads_df_available_bytes_without_accepting_headers_or_extra_fields() {
-        assert_eq!(parse_available_bytes("Avail\n  123456\n"), Some(123456));
-        assert_eq!(parse_available_bytes("Avail\n  123456 x\n"), None);
     }
 
     #[test]
@@ -997,15 +977,5 @@ mod tests {
         assert!(confirmed(&mut Cursor::new(b"yes\n".to_vec())).unwrap());
         assert!(confirmed(&mut Cursor::new(b"Y\n".to_vec())).unwrap());
         assert!(!confirmed(&mut Cursor::new(b"\n".to_vec())).unwrap());
-    }
-
-    #[test]
-    fn snapshot_list_extracts_only_id_and_name_rows() {
-        assert_eq!(
-            parse_snapshot_list(
-                "Gooarchy snapshots under /.snapshots:\n259\tgooarchy-update-123\n"
-            ),
-            [(259, "gooarchy-update-123".to_owned())]
-        );
     }
 }

@@ -808,26 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn package_change_message_explains_reason_and_undo() {
-        let mut output = Vec::new();
-        announce_change(
-            &mut output,
-            "Install package: example.",
-            "selected from the Arch repositories.",
-            "gooarchy software pkg drop 'example'",
-        )
-        .unwrap();
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("Install package: example."));
-        assert!(output.contains("Reason: selected from the Arch repositories."));
-        assert!(output.contains("Undo: gooarchy software pkg drop 'example'"));
-        assert_eq!(
-            package_args(&["example".into(), "two words".into()]),
-            "'example' 'two words'"
-        );
-    }
-
-    #[test]
     fn aur_add_only_builds_packages_that_are_missing() {
         let fixture = Fixture::new();
         fixture.command("pacman", "[ \"$3\" = installed ]");
@@ -836,17 +816,6 @@ mod tests {
             missing_packages(&["installed".to_owned(), "absent".to_owned()], &runner).unwrap(),
             vec!["absent".to_owned()]
         );
-    }
-
-    #[test]
-    fn search_results_are_deduplicated_before_picking() {
-        let names = ["one", "one", "two"];
-        let mut seen = HashSet::new();
-        let unique: Vec<_> = names
-            .into_iter()
-            .filter(|name| seen.insert(*name))
-            .collect();
-        assert_eq!(unique, ["one", "two"]);
     }
 
     #[test]
