@@ -110,6 +110,16 @@ IpcHandler {
   function composer() {
     return all().find(function(node) { return node.placeholderText !== undefined && node.responsiveFontSize })
   }
+  function writeDraft(text: string): void { composer().text = text }
+  function removeImage(index: int): string {
+    var buttons = all().filter(function(node) {
+      return node.clicked && node.parent && node.parent.children
+        && Array.from(node.parent.children).some(function(child) { return child.text === "×" })
+    })
+    if (!buttons[index]) return "missing"
+    buttons[index].clicked(null)
+    return "ok"
+  }
   function attachments(): int { return host.activeOverlay.imageAttachments.length }
   function promptFocused(): string { return String(composer()?.activeFocus ?? false) }
   function draft(): string { return composer()?.text ?? "" }
@@ -179,7 +189,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   const send = message => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
-  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, _meta: { steering: { supported: process.env.E2E_IMAGE_EDITS === "1" } }, agentCapabilities: { promptCapabilities: { image: true } } } });
   if (method === "session/new") {
     if (fs.existsSync(`${base}/login-expired`))
       return send({ id, error: { code: -32000, message: "Authentication required" } });
@@ -197,6 +207,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     if (process.env.E2E_CLIPBOARD_PROMPTS)
       fs.appendFileSync(process.env.E2E_CLIPBOARD_PROMPTS, JSON.stringify(params.prompt) + "\n");
     const text = params.prompt[0].text, images = params.prompt.length - 1;
+    if (fs.existsSync(`${base}/hold-image-failure`)) {
+      const timer = setInterval(() => {
+        if (fs.existsSync(`${base}/hold-image-failure`)) return;
+        clearInterval(timer);
+        send({ id, error: { code: -32603, message: "Disposable provider failed the image prompt" } });
+      }, 50);
+      return;
+    }
     if (text === "crash") process.exit(9);
     if (fs.existsSync(`${base}/key-rejected`)) {
       fs.rmSync(`${base}/key-rejected`);
@@ -424,7 +442,7 @@ class AskHarness(unittest.TestCase):
                         size, = struct.unpack("<I", reply.read(4))
                         self.assertNotIn("error", json.loads(reply.read(size)))
 
-    def check_clipboard_prompt(self, kind, expected):
+    def check_clipboard_prompt(self, kind, expected, edit_images=False):
         capture = self.base
         evidence = os.environ.get("ASK_CLIPBOARD_EVIDENCE")
         if evidence:
@@ -443,6 +461,8 @@ class AskHarness(unittest.TestCase):
             return types.returncode == 0 and required <= set(types.stdout.splitlines())
 
         self.until(offered, "the Wayland offer with competing text and image content")
+        if edit_images:
+            self.env["E2E_IMAGE_EDITS"] = "1"
         self.settings_file(default={"harness": "codex"})
         self.mark("codex-signed-in")
         self.launch()
@@ -450,22 +470,61 @@ class AskHarness(unittest.TestCase):
         self.stroke("LEFTCTRL", "V")
         self.until(lambda: self.ipc("attachments") == str(len(expected)), "the pasted image attachments")
         self.assertEqual(self.ipc("draft"), "")
-        self.send("describe")
-        self.see("heard describe and an image")
-        prompts = [json.loads(line) for line in prompt_log.read_text().splitlines()]
-        self.assertEqual(len(prompts), 1)
-        caption, *images = prompts[0]
-        self.assertEqual(caption, {"type": "text", "text": "describe"})
-        self.assertEqual(len(images), len(expected))
-        for block, (filename, mime) in zip(images, expected):
-            self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
-            self.assertEqual(base64.b64decode(block["data"], validate=True), (capture / filename).read_bytes())
+        def assert_prompt(index, text, files):
+            prompts = [json.loads(line) for line in prompt_log.read_text().splitlines()]
+            self.assertEqual(len(prompts), index + 1)
+            caption, *images = prompts[index]
+            self.assertEqual(caption, {"type": "text", "text": text})
+            self.assertEqual(len(images), len(files))
+            for block, (filename, mime) in zip(images, files):
+                self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
+                self.assertEqual(base64.b64decode(block["data"], validate=True), (capture / filename).read_bytes())
+
+        if edit_images:
+            # Remove the first draft thumbnail through its visible × control.
+            self.assertEqual(self.ipc("removeImage", "0"), "ok")
+            self.until(lambda: self.ipc("attachments") == "1", "one remaining draft image")
+            self.send("remaining")
+            self.see("heard remaining and an image")
+            assert_prompt(0, "remaining", expected[1:])
+            self.assertEqual(self.ipc("attachments"), "0")
+
+            # Paste again, submit, then compose another draft during the request.
+            self.stroke("LEFTCTRL", "V")
+            self.until(lambda: self.ipc("attachments") == "2", "the next image draft")
+            self.mark("hold-image-failure")
+            self.send("original")
+            self.until(lambda: prompt_log.exists() and len(prompt_log.read_text().splitlines()) == 2,
+                       "the submitted original at the provider")
+            self.ipc("writeDraft", "next draft")
+            self.mark("hold-image-failure", False)
+            self.see("Failed original: original")
+            # Text steering is allowed during a request; image paste waits for it to finish.
+            self.stroke("LEFTCTRL", "V")
+            self.until(lambda: self.ipc("attachments") == "2", "the independent draft images")
+            assert_prompt(1, "original", expected)
+            self.assertEqual(self.ipc("draft"), "next draft")
+            # The failed group's first image can be removed without changing the draft.
+            self.assertEqual(self.ipc("removeImage", "0"), "ok")
+            self.click("Retry original")
+            self.see("heard remaining+original and an image")
+            assert_prompt(2, "original", expected[1:])
+            self.assertEqual(self.ipc("draft"), "next draft")
+            self.assertEqual(self.ipc("attachments"), "2")
+            self.send("next draft")
+            self.see("heard remaining+original+next draft and an image")
+            assert_prompt(3, "next draft", expected)
+            self.assertEqual(self.ipc("attachments"), "0")
+        else:
+            self.send("describe")
+            self.see("heard describe and an image")
+            assert_prompt(0, "describe", expected)
 
     def test_clipboard_screenshot_beats_text(self):
         self.check_clipboard_prompt("screenshot", [("z first.png", "image/png")])
 
     def test_clipboard_file_uris_beat_text_and_keep_order(self):
-        self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")])
+        self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")], edit_images=True)
 
     def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
         for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
