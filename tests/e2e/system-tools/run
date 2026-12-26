@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
 cd "$root/system-tools"
-target=${CARGO_TARGET_DIR:-$scratch/build}
+target=$(realpath -m -- "${CARGO_TARGET_DIR:-$scratch/build}")
 cargo build --locked --target-dir "$target" -p gooarchy -p gooarchy-software
 export XDG_DATA_HOME="$scratch/data"
 gooarchy="$target/debug/gooarchy"
@@ -19,3 +19,5 @@ grep -Fx 'X-Gooarchy-WebApp-URL=https://example.org' "$launcher"
 "$gooarchy" software webapp remove "Journey Example"
 test ! -e "$launcher"
 echo 'PASS: installed and removed a launcher through the Gooarchy CLI'
+
+CARGO_TARGET_DIR="$target" "$root/tests/e2e/system-tools/picker-menus"
