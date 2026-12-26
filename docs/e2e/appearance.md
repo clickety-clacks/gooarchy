@@ -8,3 +8,15 @@ Run independently from a fresh Scottland login with Gooarchy Flavorings installe
 4. **Defaults.** In one clean user profile, verify Gooarchy's intended app/theme defaults are applied once. In another with pre-existing values, rerun the Flavorings apply step and verify those values are preserved and any override is reported with a reason.
 
 If the candidate does not ship standalone transition-only Sunlight, mark step 3 `NOT SHIPPED` with the package/tag evidence; a release whose declared contents promise it cannot claim full appearance coverage. Restore the test profile or its saved values after recording results.
+
+For the headless lock palette contract, run
+`python3 tests/e2e/lock-palette.py /path/to/pinned-flavorings-checkout` on an
+isolated Linux test host with bubblewrap, a current Rust toolchain and the PAM runtime
+library. The checkout must match the Flavorings commit pinned in the package
+recipe. This installs the real helper and theme catalogue only inside a mount
+namespace, selects light/dark via a controlled portal response, and checks the
+production lock palette lookup and unavailable-theme fallback. Additional
+parser checks preserve skipped-line versus abandoned-palette behavior. The
+harness builds a disposable copy with a palette-only entry point; it never
+acquires a lock or authenticates. This does not replace the visible application
+checks above or establish compositor rendering acceptance.
