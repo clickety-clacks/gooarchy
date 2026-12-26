@@ -20,6 +20,8 @@ for relative in \
   install/helpers/repository.sh \
   install/helpers/repository-url.sh \
   install/packaging/repository.sh \
+  install/packaging/base.sh \
+  install/packaging/xdg-desktop-portal-wlr.sh \
   install/packaging/gooarchy.sh \
   LICENSE \
   packaging/arch/PKGBUILD \
@@ -78,6 +80,10 @@ cat >"$tmp/bin/git" <<'EOF'
 #!/usr/bin/env bash
 if [[ ${1:-} == -C && ${2:-} == ${GOOARCHY_PATH:-} &&
   ( ${3:-} == rev-parse || ${3:-} == status ) ]]; then
+  if [[ -n ${TEST_CHECKOUT_COMMIT:-} ]]; then
+    [[ $3 != rev-parse ]] || printf '%s\n' "$TEST_CHECKOUT_COMMIT"
+    exit 0
+  fi
   exit 1
 fi
 if [[ ${1:-} == -C && ${2:-} == ${TEST_SOURCE_ROOT:-} &&
@@ -132,11 +138,11 @@ case ${1:-} in
     case $package in
       wayfire) version=0.12.0-1 ;;
       scottland)
-        printf 'Name : scottland\nVersion : 0.4.18.r1234.g35ee26c.wf0.12.0-9\nPackager : Gooarchy\nDepends On : wayfire=0.12.0\n'
+        printf 'Name : scottland\nVersion : %s\nPackager : Gooarchy\nDepends On : wayfire=0.12.0\n' "$TEST_CORE_VERSION"
         exit 0
         ;;
       scottland-sunlight)
-        printf 'Name : scottland-sunlight\nVersion : %s\n' "${TEST_SUNLIGHT_VERSION:-0.4.18.r1234.g35ee26c.wf0.12.0-9}"
+        printf 'Name : scottland-sunlight\nVersion : %s\n' "${TEST_SUNLIGHT_VERSION:-$TEST_CORE_VERSION}"
         exit 0
         ;;
       cua-driver) version=0.1.0-1 ;;
@@ -147,26 +153,45 @@ case ${1:-} in
     esac
     printf 'Name : %s\nVersion : %s\n' "$package" "$version"
     ;;
-  -Sp)
-    printf 'gooarchy gooarchy-1.0-1-x86_64.pkg.tar.zst\n'
-    ;;
-  -Sw)
+  -Sp | -Sw)
+    operation=$1
+    case ${*: -1} in
+      gooarchy/gooarchy) name=gooarchy; version=1.0-1 ;;
+      "gooarchy/scottland=$TEST_CORE_VERSION") name=scottland; version=$TEST_CORE_VERSION ;;
+      *) exit 2 ;;
+    esac
+    filename=$name-$version-x86_64.pkg.tar.zst
+    if [[ $operation == -Sp ]]; then
+      printf '%s %s\n' "$name" "$filename"
+      exit 0
+    fi
     cache=
     while (($#)); do
       if [[ $1 == --cachedir ]]; then cache=$2; shift 2; else shift; fi
     done
     [[ -n $cache ]]
-    printf 'package fixture\n' >"$cache/gooarchy-1.0-1-x86_64.pkg.tar.zst"
+    printf 'package fixture\n' >"$cache/$filename"
     ;;
-  -Qq)
-    exit 0
-    ;;
-  -Q)
-    printf '%s 1.0-1\n' "$2"
-    ;;
+  -Qq | -Q | -Qi) exec bash "$TEST_QUERY_FIXTURE" "$@" ;;
   -U)
-    exit 0
+    if [[ ${*: -1} == */scottland-"$TEST_CORE_VERSION"-x86_64.pkg.tar.zst ]]; then
+      [[ -s ${*: -1} ]]
+      sed -i '/^scottland[[:space:]]/d' "$TEST_INSTALLED_PACKAGES"
+      printf 'scottland\t%s\tgooarchy\n' "$TEST_CORE_VERSION" >>"$TEST_INSTALLED_PACKAGES"
+      exit 0
+    fi
+    # makepkg in this fixture produces local packages at version 1.0-1.
+    for archive in "${@:2}"; do
+      [[ $archive == *-1.0-1-any.pkg.tar.zst ]] || continue
+      name=${archive##*/}
+      printf '%s\t1.0-1\tlocal\n' "${name%-1.0-1-any.pkg.tar.zst}" >>"$TEST_INSTALLED_PACKAGES"
+    done
     ;;
+  -Syu)
+    [[ " $* " == *" gooarchy/scottland "* && " $* " == *" gooarchy/scottland-sunlight=$TEST_CORE_VERSION "* ]]
+    cp "$TEST_UPGRADED_PACKAGES" "$TEST_INSTALLED_PACKAGES"
+    ;;
+  -D | -S) exit 0 ;;
   *)
     echo "unexpected pacman command: $*" >&2
     exit 2
@@ -216,6 +241,7 @@ printf '{"packages":[{"name":"scottland-source","manifest_path":"%s"}]}\n' "$TES
 EOF
 cat >"$tmp/bin/jq" <<'EOF'
 #!/usr/bin/env bash
+cat >/dev/null
 printf '%s\n' "$TEST_SOURCE_MANIFEST"
 EOF
 chmod +x "$tmp"/bin/*
@@ -230,18 +256,34 @@ export TEST_BUILD_CALLS=$tmp/build-calls.log
 export TEST_TMPDIR=$tmp
 export TEST_SOURCE_ROOT=$tmp/scottland-source
 export TEST_SOURCE_MANIFEST=$tmp/scottland-source/Cargo.toml
+export TEST_QUERY_FIXTURE="$repo_root/tests/fixtures/pacman-query.sh"
+export TEST_INSTALLED_PACKAGES="$tmp/installed.tsv"
+export TEST_CORE_VERSION=0.4.18.r1234.g35ee26c.wf0.12.0-9
+: >"$TEST_INSTALLED_PACKAGES"
 : >"$TEST_BUILD_CALLS"
 : >"$GOOARCHY_INSTALL_LOG_FILE"
 
-if TEST_SUNLIGHT_VERSION=0.4.18.r1234.g35ee26c.wf0.11.0-9 \
-  bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/repository.sh"' >"$tmp/mismatch.out" 2>&1; then
-  echo "Installer accepted a mismatched Scottland Sunlight split." >&2
-  exit 1
-fi
-grep -Fq 'requires a repository Sunlight package matching Core' "$tmp/mismatch.out"
+run_packaging() {
+  bash -eE -o pipefail "$GOOARCHY_INSTALL/packaging/$1.sh" </dev/null >"$tmp/$1.out" 2>&1 || {
+    cat "$tmp/$1.out" >&2
+    return 1
+  }
+}
 
-bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/repository.sh"' \
-  >"$tmp/repository.out" 2>&1 || { cat "$tmp/repository.out" >&2; exit 1; }
+reject_pair() {
+  local expected=$1
+  if run_packaging repository >"$tmp/rejection.out" 2>&1; then
+    echo "Installer accepted an invalid Scottland pair (expected: $expected)." >&2
+    exit 1
+  fi
+  grep -Fq "$expected" "$tmp/rejection.out" || { cat "$tmp/rejection.out" >&2; return 1; }
+}
+
+TEST_SUNLIGHT_VERSION=0.4.18.r1234.g35ee26c.wf0.11.0-9 reject_pair 'requires a repository Sunlight package matching Core'
+TEST_CORE_VERSION=0.4.18.r1234.ge86745f.wf0.12.0-9 reject_pair 'requires a repository Core package built from its pinned source'
+TEST_CORE_VERSION=0.4.18.r1234.g35ee26c.wf0.12.0-8 reject_pair 'requires a repository Core package built from its pinned source'
+
+run_packaging repository
 grep -Fq "Warning: the installer checkout's Git commit is unreadable; treating it as different from published source commit" \
   "$GOOARCHY_STATE/reports.log"
 grep -Fqx 'GOOARCHY_CHECKOUT_COMMIT=unknown' "$GOOARCHY_STATE/repository-plan.sh"
@@ -249,8 +291,7 @@ grep -Fqx 'GOOARCHY_BUILD_LOCAL_GOOARCHY=1' "$GOOARCHY_STATE/repository-plan.sh"
 grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.g35ee26c.wf0.12.0-9' \
   "$GOOARCHY_STATE/repository-plan.sh"
 
-bash -eE -o pipefail -c 'source "$GOOARCHY_INSTALL/packaging/gooarchy.sh"' \
-  >"$tmp/gooarchy.out" 2>&1 || { cat "$tmp/gooarchy.out" >&2; exit 1; }
+run_packaging gooarchy
 [[ $(cat "$TEST_BUILD_CALLS") == $'gooarchy\ngooarchy-flavorings' ]]
 grep -Fq 'unknown checkout commit because it could not be read' "$GOOARCHY_STATE/reports.log"
 awk -F '\t' '$1 == "gooarchy" && $3 == "unknown" { found=1 } END { exit !found }' \
@@ -271,4 +312,93 @@ grep -Fqx 'source 0123456789abcdef0123456789abcdef01234567' \
 [[ -x $tmp/package-root/usr/lib/gooarchy/tools/base/gooarchy-software ]]
 [[ -f $tmp/package-root/usr/share/licenses/gooarchy/scottland-source/LICENSE ]]
 
-printf 'Unreadable checkout commit local-build check passed.\n'
+# Retry against the same pre-upgrade database, then let the package consumers read
+# the saved plan after the normal upgrade has replaced the installed versions.
+export TEST_UPGRADED_PACKAGES="$tmp/upgraded.tsv"
+export TEST_CHECKOUT_COMMIT=0123456789abcdef0123456789abcdef01234567
+printf '%s\n' $'scottland\t0.4.13-2\tlocal' $'gooarchy\t0.9-2\tlocal' \
+  $'gooarchy-flavorings\t0.1-1\tgooarchy' \
+  $'xdg-desktop-portal-wlr-gooarchy\t0.8.3-1\tgooarchy\txdg-desktop-portal-wlr' >"$TEST_INSTALLED_PACKAGES"
+printf 'scottland\tfixture\toldrevision\t0.4.13-2\tdate\tbranch\ttest/previous\n' >>"$GOOARCHY_STATE/builds.tsv"
+plan=$GOOARCHY_STATE/repository-plan.sh
+run_packaging repository
+cp "$plan" "$tmp/first-plan"
+run_packaging repository
+diff -u "$tmp/first-plan" "$plan"
+(
+  source "$plan"
+  [[ $GOOARCHY_REPLACE_SCOTTLAND == 1 && $GOOARCHY_PREVIOUS_SCOTTLAND_VERSION == 0.4.13-2 ]]
+  [[ $GOOARCHY_PREVIOUS_SCOTTLAND_REF_KIND == branch && $GOOARCHY_PREVIOUS_SCOTTLAND_REF == test/previous ]]
+  [[ $GOOARCHY_PREVIOUS_GOOARCHY_INSTALLED == 1 && $GOOARCHY_PREVIOUS_GOOARCHY_REPOSITORY_COPY == 0 ]]
+  [[ $GOOARCHY_PREVIOUS_FLAVORINGS_INSTALLED == 1 && $GOOARCHY_PREVIOUS_FLAVORINGS_REPOSITORY_COPY == 1 ]]
+  [[ $GOOARCHY_PREVIOUS_FLAVORINGS_VERSION == 0.1-1 ]]
+  [[ $GOOARCHY_PREVIOUS_ARCH_PORTAL_INSTALLED == 0 && -z $GOOARCHY_PREVIOUS_ARCH_PORTAL_VERSION ]]
+)
+printf '%s\n' $'gooarchy\t1.0-1\tgooarchy' $'gooarchy-flavorings\t0.2.0-1\tgooarchy' \
+  $'xdg-desktop-portal-wlr-gooarchy\t0.8.4-1\tgooarchy\txdg-desktop-portal-wlr' >"$TEST_UPGRADED_PACKAGES"
+for name in scottland scottland-sunlight; do
+  printf '%s\t%s\tgooarchy\n' "$name" "$TEST_CORE_VERSION" >>"$TEST_UPGRADED_PACKAGES"
+done
+run_packaging base
+run_packaging gooarchy
+run_packaging xdg-desktop-portal-wlr
+grep -F "Replaced local scottland 0.4.13-2 with Gooarchy repository scottland $TEST_CORE_VERSION" "$GOOARCHY_STATE/reports.log" |
+  grep -F 'To go back, run GOOARCHY_SCOTTLAND_REF=test/previous GOOARCHY_SCOTTLAND_REF_KIND=branch ./install.sh'
+grep -F 'Replaced local gooarchy 0.9-2 with Gooarchy repository gooarchy 1.0-1' "$GOOARCHY_STATE/reports.log" |
+  grep -F 'To go back, restore the previous local checkout'
+grep -F 'Updated signed Gooarchy xdg-desktop-portal-wlr-gooarchy from 0.8.3-1 to 0.8.4-1' "$GOOARCHY_STATE/reports.log" |
+  grep -F 'reinstall the previous xdg-desktop-portal-wlr-gooarchy 0.8.3-1 archive'
+
+# A real Arch portal takes the opposite recovery path from its virtual provider.
+sed -i '/^xdg-desktop-portal-wlr-gooarchy[[:space:]]/d' "$TEST_INSTALLED_PACKAGES"
+printf 'xdg-desktop-portal-wlr\t0.8.2-1\tarch\n' >>"$TEST_INSTALLED_PACKAGES"
+run_packaging repository
+(
+  source "$plan"
+  [[ $GOOARCHY_REPLACE_SCOTTLAND == 0 && $GOOARCHY_PREVIOUS_SCOTTLAND_VERSION == "$TEST_CORE_VERSION" ]]
+  [[ $GOOARCHY_PREVIOUS_PORTAL_INSTALLED == 0 && -z $GOOARCHY_PREVIOUS_PORTAL_VERSION ]]
+)
+cp "$TEST_UPGRADED_PACKAGES" "$TEST_INSTALLED_PACKAGES"
+run_packaging xdg-desktop-portal-wlr
+grep -F 'Replaced Arch xdg-desktop-portal-wlr 0.8.2-1' "$GOOARCHY_STATE/reports.log" |
+  grep -F 'run sudo pacman -S xdg-desktop-portal-wlr to restore'
+
+# Exercise historical checkout pins through sources.conf and the installer.
+set_pin() {
+  sed -i "s/^GOOARCHY_SCOTTLAND_PIN_REF=.*/GOOARCHY_SCOTTLAND_PIN_REF=$1/" "$fixture/install/sources.conf"
+}
+while read -r pin version; do
+  set_pin "$pin"
+  TEST_CORE_VERSION=$version run_packaging repository
+  (
+    source "$plan"
+    [[ $GOOARCHY_REPOSITORY_SCOTTLAND_VERSION == "$version" ]]
+    [[ $GOOARCHY_SCOTTLAND_TARGET == gooarchy/scottland ]]
+    [[ $GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET == "gooarchy/scottland-sunlight=$version" ]]
+  )
+done <<'PAIRS'
+v0.4.1-rc1 0.4.1-1
+v0.4.3-rc1 0.4.3-1
+v0.4.4-rc1 0.4.4-1
+v0.4.13-rc2 0.4.13-2
+v0.4.14-rc1 0.4.14-1
+v0.4.15-rc1 0.4.15-1
+v0.4.16-rc1 0.4.16-1
+v0.4.18-rc1 0.4.18.r1234.gc3674c8.wf0.12.0-1
+v0.4.18-rc2 0.4.18.r1234.g0c52284.wf0.12.0-8
+v0.4.18-rc3 0.4.18.r1234.g0b9775b.wf0.12.0-9
+v0.4.18-rc4 0.4.18.r1234.gd88969c.wf0.12.0-9
+v0.4.18-rc5 0.4.18.r1234.g132aa7f.wf0.12.0-9
+v0.4.18-rc6 0.4.18.r1234.ge86745f.wf0.12.0-9
+v0.4.18-rc7 0.4.18.r1234.g35ee26c.wf0.12.0-9
+PAIRS
+set_pin v0.4.13-rc2
+TEST_CORE_VERSION=0.4.13-1 reject_pair 'requires repository scottland 0.4.13-2'
+TEST_CORE_VERSION=0.4.13-2 TEST_SUNLIGHT_VERSION=0.4.13-1 reject_pair 'requires repository scottland-sunlight 0.4.13-2'
+GOOARCHY_SCOTTLAND_REF=v0.4.13 run_packaging repository
+(
+  source "$plan"
+  [[ $GOOARCHY_BUILD_LOCAL_SCOTTLAND == 1 && -z $GOOARCHY_SCOTTLAND_TARGET && -z $GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET ]]
+)
+
+printf 'Repository plan, retry and recovery checks passed.\n'
