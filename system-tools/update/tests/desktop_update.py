@@ -111,8 +111,17 @@ class DesktopUpdate(unittest.TestCase):
     def test_partial_provider_result_falls_back_to_single_targets(self):
         self.missing_scottland(provider=("linux", "3"), retries=("scottland", "linux"))
 
-    def test_partial_query_stops_once_the_provider_accounts_for_the_last_row(self):
-        self.missing_scottland(provider=("wayfire", "1"), retries=("wayfire",))
+    def test_scottland_provider_accounts_for_last_row_with_kernel_missing(self):
+        (self.root / "installed/linux").unlink()
+        (self.root / "transaction/linux").unlink()
+        self.write("installed/scottland", "scottland-git 2")
+        self.write("transaction/scottland", "scottland-git 5")
+        output = self.update()
+        sample = [ALL, QUERY + "scottland"]
+        self.assertEqual(self.stages, [*sample, SOURCE, REPO, WAYFIRE, AUR, *sample])
+        self.assertIn("Scottland: 2 → 5", output)
+        self.assertIn("Log out of Wayfire", output)
+        self.assertNotIn("kernel changed", output)
 
     def failed_local_upgrade(self, restore, diagnosis, pair):
         self.local()
