@@ -104,7 +104,9 @@ def check_revision_rebuilds(root, temporary, environment):
     checkout = checkout.rename(temporary / "ordinary")
     for state in ("detached", "loose"):
         if state == "loose":
-            git("switch", "-c", "ordinary-branch")
+            # Trimming the active ref would watch its stationary sibling.
+            git("branch", "ordinary-branch")
+            git("switch", "-c", "ordinary-branch\u00a0")
         check_versions()
         git("tag", f"unrelated-{state}")
         build("gooarchy-source", "gooarchy-software", expect_fresh=True)
