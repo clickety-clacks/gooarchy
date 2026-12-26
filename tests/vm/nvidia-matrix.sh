@@ -10,8 +10,9 @@
 # Product rows in results.tsv assert installer behavior: C1 rejects ambiguous preset assignments
 # without mutation; C2 preserves sound images through a bounded-space hook failure; C3 surfaces the
 # generated Arch hook failure; C4 regenerates only selected images while preserving direct-config
-# siblings; C5 retains the user-partial fix report without rewriting the user's config. Fixture and
-# cleanup evidence belongs in fixture.tsv and never increments product pass/fail counts.
+# siblings; C5 retains the user-partial fix report without rewriting the user's config; C6 reports
+# a directory collision during rollback, retaining its backup while restoring the other images.
+# Fixture and cleanup evidence belongs in fixture.tsv and never increments product pass/fail counts.
 # Other retained rows are named for their product behavior: R2/R3 fallback on unsupported devices,
 # R6/R9 per-kernel coverage and user-partial reporting, R7/R8 package replacement and hold behavior,
 # R10 user MODULES handling, R11 per-preset image/config behavior, R13 neutral service state and
@@ -1427,6 +1428,8 @@ postinstall() {
     test_r15_interrupted_after_commit
   fi
 
+  test_package_hook_image_directory
+
   printf '\nNVIDIA VM matrix: %s/%s checks passed\n' "$((checks - failures))" "$checks"
   printf 'Results: %s/results.tsv\n' "$test_root"
   ((failures == 0))
@@ -2568,6 +2571,93 @@ focused_prepare() {
   focused_baseline_ready
 }
 
+test_package_hook_image_directory() {
+  local fixture='C6 package-hook directory fixture' preset output image work ok=0
+  local hook=/usr/share/libalpm/hooks/zz-gooarchy-image-directory-$test_stamp.hook
+  local -a images=()
+  for preset in /etc/mkinitcpio.d/*.preset; do
+    preset_images "$preset" || return 75
+    for output in "${NV_TEST_IMAGES[@]}"; do
+      sudo test -f "$output" && images+=("$output")
+    done
+  done
+  mapfile -t images < <(printf '%s\n' "${images[@]}" | awk 'NF && !seen[$0]++')
+  if ((${#images[@]} < 2)) || [[ -e $hook || -L $hook ]]; then
+    fixture_refuse "$fixture" 'requires at least two existing images and an unused hook path'
+    return 75
+  fi
+  image=${images[0]}
+  work=$(mktemp -d "$test_root/c6-work.XXXXXXXX")
+  sudo cp -a -- "$image" "$work/original"
+  sudo sha256sum -- "${images[@]}" >"$test_root/c6-images-before.sha256"
+  sudo find "${image%/*}" -mindepth 2 -maxdepth 2 -type f \
+    -path "*/.gooarchy-nvidia-preserve.*/${image##*/}" | sort >"$work/backups-before"
+
+  # Pacman runs this after the normal image hooks. Remove siblings so checking their old
+  # hashes requires an actual rollback rather than accepting files the hooks never touched.
+  cat >"$work/hook" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+rm -f -- "$@"
+mkdir -- "$1"
+stat -c '%d:%i' -- "$1" >directory-id
+EOF
+  {
+    cat <<'EOF'
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = nvidia-open-dkms
+
+[Action]
+Description = Creating the Gooarchy VM image-directory fixture
+When = PostTransaction
+EOF
+    printf 'Exec = /bin/bash "%s"' "$work/hook"
+    printf ' "%s"' "${images[@]}"
+    printf '\n'
+  } | sudo tee "$hook" >/dev/null
+  fixture_event READY "$fixture" "collision at $image; ${#images[@]} active images captured"
+  run_nvidia_step c6-package-hook-image-directory "$supported" pacman:force-transaction
+  sudo rm -- "$hook"
+
+  sudo find "${image%/*}" -mindepth 2 -maxdepth 2 -type f \
+    -path "*/.gooarchy-nvidia-preserve.*/${image##*/}" | sort >"$work/backups-after"
+  local backup identity directory_ok=0 backup_ok=0 siblings_ok=0
+  backup=$(comm -13 "$work/backups-before" "$work/backups-after")
+  identity=$(cat "$work/directory-id" 2>/dev/null || true)
+  if [[ -n $identity && -d $image && ! -L $image &&
+        $(stat -c '%d:%i' -- "$image") == "$identity" &&
+        -z $(sudo find "$image" -mindepth 1 -maxdepth 1 -print) ]]; then
+    directory_ok=1
+  fi
+  if [[ -n $backup ]] && sudo cmp -s -- "$work/original" "$backup"; then
+    backup_ok=1
+    sudo sha256sum -- "$backup" >"$test_root/c6-retained-backup.sha256"
+  fi
+  if tail -n +2 "$test_root/c6-images-before.sha256" |
+      sudo sha256sum --check >"$test_root/c6-restored-images.log" 2>&1; then
+    siblings_ok=1
+  fi
+  if ((last_status != 0 && directory_ok && backup_ok && siblings_ok)) &&
+     grep -Fq 'could not restore every pre-transaction image' "$test_root/c6-package-hook-image-directory.log"; then
+    ok=1
+  fi
+  record 'C6 reports a directory collision during image rollback and preserves the backup' "$ok" \
+    "status $last_status; directory intact=$directory_ok; backup matches=$backup_ok; other images restored=$siblings_ok"
+
+  if [[ -n $identity && -d $image && ! -L $image && $(stat -c '%d:%i' -- "$image") == "$identity" ]]; then
+    sudo rm -r -- "$image"
+    sudo mv -T -- "$work/original" "$image"
+  fi
+  sudo rm -f -- "$work/original" "$work/directory-id"
+  rm -- "$work/hook" "$work/backups-before" "$work/backups-after"
+  rmdir -- "$work"
+  fixture_event CLEANUP-OK "$fixture" 'test hook and collision fixture removed'
+}
+
 test_r15_pacman_stale_lock() {
   local lock=/var/lib/pacman/db.lck packages_before database_before etc_before
   local modules_before boot_before lock_hash lock_identity status lock_ok=1 reports_before
@@ -3506,8 +3596,12 @@ focused_case() {
       focused_baseline_ready || return $?
       test_mixed_preset_selected_entry_regeneration
       ;;
+    image-directory)
+      focused_baseline_ready || return $?
+      test_package_hook_image_directory
+      ;;
     *)
-      echo 'focused case must be prepare, preset-assignment-edge, or mixed-preset' >&2
+      echo 'focused case must be prepare, preset-assignment-edge, mixed-preset, or image-directory' >&2
       return 2
       ;;
   esac
