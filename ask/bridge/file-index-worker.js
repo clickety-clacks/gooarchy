@@ -4,6 +4,7 @@
 // fuzzy search, plocate, and candidate validation stay away from the
 // coordinator's event loop.
 import { FileFinder } from "@ff-labs/fff-node";
+import { NulReader } from "./file-search.js";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { statSync } from "node:fs";
@@ -107,16 +108,15 @@ function finishPlocate(state, code, signal) {
   if (state.killTimer) clearTimeout(state.killTimer);
   if (activePlocate === state) activePlocate = null;
   if (!state.canceled) {
-    const incompleteRecord = state.buffer.length > 0 || state.discardUntilNul;
+    const truncated = state.overflow || state.reader.incomplete;
     if (state.stopReason === "capped") {
       reply(state.message, { rows: state.rows, available: true, capped: true });
     } else if (state.stopReason === "timeout") {
       reply(state.message, { rows: state.rows, available: false });
-    } else if (state.overflow || incompleteRecord || state.failed || code !== 0) {
-      reply(state.message, { rows: state.rows, available: false,
-        truncated: state.overflow || incompleteRecord });
+    } else if (truncated || state.stopReason || code !== 0) {
+      reply(state.message, { rows: state.rows, available: false, truncated });
     } else {
-      reply(state.message, { rows: state.rows, available: true, capped: state.omitted });
+      reply(state.message, { rows: state.rows, available: true, capped: false });
     }
   }
   if (queuedPlocate && !shuttingDown) {
@@ -126,42 +126,13 @@ function finishPlocate(state, code, signal) {
 
 function consumePlocate(state, chunk) {
   if (state.closed || state.stopReason) return;
-  const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-  const room = MAX_REPLY_BYTES - state.bytes;
-  const accepted = room > 0 ? data.subarray(0, room) : Buffer.alloc(0);
-  state.bytes += accepted.length;
-  if (accepted.length > 0) state.buffer = Buffer.concat([state.buffer, accepted]);
-  while (!state.stopReason) {
-    if (state.discardUntilNul) {
-      const boundary = state.buffer.indexOf(0);
-      if (boundary < 0) { state.buffer = Buffer.alloc(0); break; }
-      state.buffer = state.buffer.subarray(boundary + 1); state.discardUntilNul = false;
-    }
-    const end = state.buffer.indexOf(0);
-    if (end < 0) {
-      if (state.buffer.length > MAX_RECORD_BYTES) {
-        state.overflow = true; state.discardUntilNul = true; state.buffer = Buffer.alloc(0);
-        terminatePlocate(state, "overflow");
-      }
-      break;
-    }
-    const record = state.buffer.subarray(0, end); state.buffer = state.buffer.subarray(end + 1);
-    if (record.length === 0) continue;
-    if (record.length > MAX_RECORD_BYTES) {
-      state.overflow = true; state.discardUntilNul = true;
-      terminatePlocate(state, "overflow"); break;
-    }
-    const item = validate(record.toString("utf8"));
+  for (const path of state.reader.read(chunk)) {
+    if (path === null) { state.overflow = true; terminatePlocate(state, "overflow"); return; }
+    const item = validate(path);
     if (!item || state.seen.has(item.path)) continue;
+    if (state.rows.length === MAX_ROWS) { terminatePlocate(state, "capped"); return; }
     state.seen.add(item.path);
-    if (state.rows.length < MAX_ROWS) state.rows.push(item);
-    else {
-      state.omitted = true;
-      terminatePlocate(state, "capped");
-    }
-  }
-  if (accepted.length !== data.length && !state.stopReason) {
-    state.overflow = true; terminatePlocate(state, "overflow");
+    state.rows.push(item);
   }
 }
 
@@ -175,15 +146,15 @@ function startPlocate(message) {
       stdio: ["ignore", "pipe", "ignore"], detached: false,
     });
   } catch { reply(message, { rows: [], available: false }); return; }
-  const state = { message, child, rows: [], seen: new Set(), buffer: Buffer.alloc(0),
-    bytes: 0, overflow: false, omitted: false, discardUntilNul: false, stopReason: "",
-    failed: false, canceled: false, closed: false, timer: null, killTimer: null };
+  const state = { message, child, rows: [], seen: new Set(), reader: new NulReader(MAX_REPLY_BYTES, MAX_RECORD_BYTES),
+    overflow: false, stopReason: "", canceled: false, closed: false, timer: null, killTimer: null };
   activePlocate = state;
   child.stdout?.on("data", (chunk) => consumePlocate(state, chunk));
-  child.stdout?.on("error", () => { state.failed = true; terminatePlocate(state, "failed"); });
-  child.once("error", () => { state.failed = true; terminatePlocate(state, "failed"); });
+  const fail = () => terminatePlocate(state, "failed");
+  child.stdout?.on("error", fail);
+  child.once("error", fail);
   child.once("close", (code, signal) => finishPlocate(state, code, signal));
-  if (!child.stdout) { state.failed = true; terminatePlocate(state, "failed"); }
+  if (!child.stdout) fail();
   state.timer = setTimeout(() => terminatePlocate(state, "timeout"), PLOCATE_TIMEOUT_MS);
 }
 
@@ -206,34 +177,24 @@ input.on("line", (line) => {
   runFff(message);
 });
 
-let shutdownPromise = null;
-function shutdown() {
-  if (shutdownPromise) return shutdownPromise;
+async function shutdown() {
+  if (shuttingDown) return;
   shuttingDown = true; queuedPlocate = null;
-  let resolveShutdown;
-  shutdownPromise = new Promise((resolve) => { resolveShutdown = resolve; });
   input.close();
-  const shutdownWork = new Promise((resolveWork) => {
-    const state = activePlocate;
-    if (!state) { resolveWork(); return; }
+  const state = activePlocate;
+  if (state) {
     state.canceled = true; terminatePlocate(state, "shutdown");
-    // The coordinator gives the worker process group 250 ms after TERM. Reap
-    // a TERM-ignoring descendant before that outer deadline can kill the
-    // worker itself and take away its opportunity to observe child close.
+    // Reap a TERM-ignoring descendant before the coordinator's group deadline.
     setTimeout(() => {
       if (!state.closed) { try { state.child.kill("SIGKILL"); } catch {} }
     }, 100);
-    Promise.race([
+    await Promise.race([
       new Promise((resolveClose) => state.child.once("close", resolveClose)),
       new Promise((resolveWait) => setTimeout(resolveWait, 600)),
-    ]).then(resolveWork);
-  }).finally(() => {
-    try { finder?.destroy(); } catch {}
-    resolveShutdown();
-    process.exit(0);
-  });
-  void shutdownWork;
-  return shutdownPromise;
+    ]);
+  }
+  try { finder?.destroy(); } catch {}
+  process.exit(0);
 }
 process.stdout.on("error", shutdown);
 input.on("close", shutdown);
