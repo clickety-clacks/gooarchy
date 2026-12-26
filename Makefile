@@ -10,6 +10,7 @@ check:
 	bash tests/vm/process-guard-test.sh
 	bash tests/vm/qemu-graphics-test.sh
 	tests/flavorings-pkgbuild-source-test.sh
+	bash tests/repository-unreadable-commit-test.sh
 	bash tests/scottland-portal-provider-test.sh
 	bash tests/repository-scottland-source-test.sh
 	bash tests/repository-strata-bootstrap-test.sh

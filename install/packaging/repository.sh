@@ -140,124 +140,50 @@ rm -f -- "$refresh_conf"
 trap - EXIT
 
 for package in gooarchy gooarchy-flavorings scottland xdg-desktop-portal-wlr-gooarchy cua-driver; do
-  sync_package_field "$package" Version >/dev/null ||
+  package_version=$(sync_package_field "$package" Version) ||
     fail_repository "the Gooarchy repository at $repository_url did not provide $package after refresh; no package was installed or built."
+  if [[ $package == scottland ]]; then repo_scottland_version=$package_version; fi
 done
 
-repo_scottland_version=$(sync_package_field scottland Version)
 scottland_sunlight_target=
-if [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.1-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.1-1 ]] ||
-    fail_repository "Scottland v0.4.1-rc1 requires repository scottland 0.4.1-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.1-1 ]] ||
-    fail_repository "Scottland v0.4.1-rc1 requires repository scottland-sunlight 0.4.1-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.3-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.3-1 ]] ||
-    fail_repository "Scottland v0.4.3-rc1 requires repository scottland 0.4.3-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.3-1 ]] ||
-    fail_repository "Scottland v0.4.3-rc1 requires repository scottland-sunlight 0.4.3-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.4-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.4-1 ]] ||
-    fail_repository "Scottland v0.4.4-rc1 requires repository scottland 0.4.4-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.4-1 ]] ||
-    fail_repository "Scottland v0.4.4-rc1 requires repository scottland-sunlight 0.4.4-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.13-rc2 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.13-2 ]] ||
-    fail_repository "Scottland v0.4.13-rc2 requires repository scottland 0.4.13-2."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.13-2 ]] ||
-    fail_repository "Scottland v0.4.13-rc2 requires repository scottland-sunlight 0.4.13-2."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.14-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.14-1 ]] ||
-    fail_repository "Scottland v0.4.14-rc1 requires repository scottland 0.4.14-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.14-1 ]] ||
-    fail_repository "Scottland v0.4.14-rc1 requires repository scottland-sunlight 0.4.14-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.15-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.15-1 ]] ||
-    fail_repository "Scottland v0.4.15-rc1 requires repository scottland 0.4.15-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.15-1 ]] ||
-    fail_repository "Scottland v0.4.15-rc1 requires repository scottland-sunlight 0.4.15-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.16-rc1 && $scottland_override == 0 ]]; then
-  [[ $repo_scottland_version == 0.4.16-1 ]] ||
-    fail_repository "Scottland v0.4.16-rc1 requires repository scottland 0.4.16-1."
-  repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
-  [[ $repo_scottland_sunlight_version == 0.4.16-1 ]] ||
-    fail_repository "Scottland v0.4.16-rc1 requires repository scottland-sunlight 0.4.16-1."
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc1 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]gc3674c8[.]wf.+-1$ ]] ||
-    fail_repository "Scottland v0.4.18-rc1 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc1 requires a repository Sunlight package matching Core $repo_scottland_version."
+if ((scottland_override == 0)); then
+  pin=${GOOARCHY_SCOTTLAND_PIN_REF:-}
+  fixed_version= build_commit= build_release=
+  case $pin in
+    v0.4.1-rc1) fixed_version=0.4.1-1 ;;
+    v0.4.3-rc1) fixed_version=0.4.3-1 ;;
+    v0.4.4-rc1) fixed_version=0.4.4-1 ;;
+    v0.4.13-rc2) fixed_version=0.4.13-2 ;;
+    v0.4.14-rc1) fixed_version=0.4.14-1 ;;
+    v0.4.15-rc1) fixed_version=0.4.15-1 ;;
+    v0.4.16-rc1) fixed_version=0.4.16-1 ;;
+    v0.4.18-rc1) build_commit=c3674c8 build_release=1 ;;
+    v0.4.18-rc2) build_commit=0c52284 build_release=8 ;;
+    v0.4.18-rc3) build_commit=0b9775b build_release=9 ;;
+    v0.4.18-rc4) build_commit=d88969c build_release=9 ;;
+    v0.4.18-rc5) build_commit=132aa7f build_release=9 ;;
+    v0.4.18-rc6) build_commit=e86745f build_release=9 ;;
+    v0.4.18-rc7) build_commit=35ee26c build_release=9 ;;
+  esac
+  if [[ -n $fixed_version ]]; then
+    [[ $repo_scottland_version == "$fixed_version" ]] ||
+      fail_repository "Scottland $pin requires repository scottland $fixed_version."
+    repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version)
+    [[ $repo_scottland_sunlight_version == "$fixed_version" ]] ||
+      fail_repository "Scottland $pin requires repository scottland-sunlight $fixed_version."
+  elif [[ -n $build_commit ]]; then
+    # The producer includes the commit count, short revision and current Wayfire.
+    version_pattern="^0[.]4[.]18[.]r[0-9]+[.]g${build_commit}[.]wf.+-${build_release}$"
+    [[ $repo_scottland_version =~ $version_pattern ]] ||
+      fail_repository "Scottland $pin requires a repository Core package built from its pinned source."
+    if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
+      [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
+      fail_repository "Scottland $pin requires a repository Sunlight package matching Core $repo_scottland_version."
+    fi
   fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc2 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]g0c52284[.]wf.+-8$ ]] ||
-    fail_repository "Scottland v0.4.18-rc2 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc2 requires a repository Sunlight package matching Core $repo_scottland_version."
+  if [[ -n $fixed_version || -n $build_commit ]]; then
+    scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_version"
   fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc3 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]g0b9775b[.]wf.+-9$ ]] ||
-    fail_repository "Scottland v0.4.18-rc3 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc3 requires a repository Sunlight package matching Core $repo_scottland_version."
-  fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc4 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]gd88969c[.]wf.+-9$ ]] ||
-    fail_repository "Scottland v0.4.18-rc4 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc4 requires a repository Sunlight package matching Core $repo_scottland_version."
-  fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc5 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]g132aa7f[.]wf.+-9$ ]] ||
-    fail_repository "Scottland v0.4.18-rc5 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc5 requires a repository Sunlight package matching Core $repo_scottland_version."
-  fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc6 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]ge86745f[.]wf.+-9$ ]] ||
-    fail_repository "Scottland v0.4.18-rc6 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc6 requires a repository Sunlight package matching Core $repo_scottland_version."
-  fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
-elif [[ ${GOOARCHY_SCOTTLAND_PIN_REF:-} == v0.4.18-rc7 && $scottland_override == 0 ]]; then
-  # The producer derives the full version from the source revision and current Wayfire.
-  [[ $repo_scottland_version =~ ^0[.]4[.]18[.]r[0-9]+[.]g35ee26c[.]wf.+-9$ ]] ||
-    fail_repository "Scottland v0.4.18-rc7 requires a repository Core package built from its pinned source."
-  if ! repo_scottland_sunlight_version=$(sync_package_field scottland-sunlight Version) ||
-    [[ $repo_scottland_sunlight_version != "$repo_scottland_version" ]]; then
-    fail_repository "Scottland v0.4.18-rc7 requires a repository Sunlight package matching Core $repo_scottland_version."
-  fi
-  scottland_sunlight_target="gooarchy/scottland-sunlight=$repo_scottland_sunlight_version"
 fi
 repo_scottland_metadata_available=1
 if ! repo_scottland_metadata=$(pacman -Si gooarchy/scottland 2>/dev/null); then
@@ -365,12 +291,20 @@ if ((checkout_dirty)) || [[ $checkout_commit == unknown || $checkout_commit != "
   local_gooarchy=1
 fi
 
+# These checks all describe the same pre-upgrade state. Compare exact names
+# from one query so a provider cannot stand in for the package it replaces.
+declare -A previously_installed=()
+installed_names=$(pacman -Qq 2>/dev/null) || installed_names=
+while IFS= read -r package; do
+  [[ -z $package ]] || previously_installed[$package]=1
+done <<<"$installed_names"
+
 local_scottland=$scottland_override
 replace_scottland=0
 previous_scottland_version=
 previous_scottland_ref=
 previous_scottland_ref_kind=
-if package_is_installed scottland; then
+if [[ ${previously_installed[scottland]-} ]]; then
   previous_scottland_version=$(installed_package_version scottland)
   if [[ -r $GOOARCHY_STATE/builds.tsv ]]; then
     previous_scottland_ref=$(awk -F '\t' '$1 == "scottland" { ref = ($7 != "" ? $7 : $3) } END { print ref }' "$GOOARCHY_STATE/builds.tsv")
@@ -393,7 +327,7 @@ previous_flavorings_installed=0
 previous_flavorings_repository_copy=0
 previous_flavorings_version=
 previous_gooarchy_source_commit=
-if package_is_installed gooarchy; then
+if [[ ${previously_installed[gooarchy]-} ]]; then
   previous_gooarchy_installed=1
   previous_gooarchy_version=$(installed_package_version gooarchy)
   package_was_repository_copy gooarchy && previous_gooarchy_repository_copy=1
@@ -404,7 +338,7 @@ if package_is_installed gooarchy; then
       /usr/share/gooarchy/build-info | sed -n '1p')
   fi
 fi
-if package_is_installed gooarchy-flavorings; then
+if [[ ${previously_installed[gooarchy-flavorings]-} ]]; then
   previous_flavorings_installed=1
   previous_flavorings_version=$(installed_package_version gooarchy-flavorings)
   package_was_repository_copy gooarchy-flavorings && previous_flavorings_repository_copy=1
@@ -414,12 +348,12 @@ previous_portal_repository_copy=0
 previous_portal_version=
 previous_arch_portal_installed=0
 previous_arch_portal_version=
-if package_is_installed xdg-desktop-portal-wlr-gooarchy; then
+if [[ ${previously_installed[xdg-desktop-portal-wlr-gooarchy]-} ]]; then
   previous_portal_installed=1
   previous_portal_version=$(installed_package_version xdg-desktop-portal-wlr-gooarchy)
   package_was_repository_copy xdg-desktop-portal-wlr-gooarchy && previous_portal_repository_copy=1
 fi
-if package_is_installed xdg-desktop-portal-wlr; then
+if [[ ${previously_installed[xdg-desktop-portal-wlr]-} ]]; then
   previous_arch_portal_installed=1
   previous_arch_portal_version=$(installed_package_version xdg-desktop-portal-wlr)
 fi
