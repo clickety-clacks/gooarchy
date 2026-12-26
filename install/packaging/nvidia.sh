@@ -1073,7 +1073,7 @@ nvidia_restore_preset_images() {
     image=${NV_IMAGE_BACKUP_IMAGES[$idx]}
     backup_dir=${NV_IMAGE_BACKUP_DIRS[$idx]}
     if [[ -n $backup_dir ]]; then
-      if ! sudo mv -f -- "$backup_dir/${image##*/}" "$image"; then failed=1; continue; fi
+      if ! sudo mv -fT -- "$backup_dir/${image##*/}" "$image"; then failed=1; continue; fi
       [[ -d $backup_dir ]] || failed=1
     elif sudo test -e "$image" || sudo test -L "$image"; then
       sudo rm -f -- "$image" || failed=1
