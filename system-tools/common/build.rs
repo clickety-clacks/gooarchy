@@ -33,8 +33,12 @@ fn watch_revision(git: &Path) {
         return;
     };
     if let Ok(name) = std::str::from_utf8(reference) {
-        let loose = git.join(name.trim_ascii_end());
-        if std::fs::read(&loose).is_ok_and(|value| !value.starts_with(b"ref: ")) {
+        let name = name.strip_suffix('\n').unwrap_or(name);
+        let loose = git.join(name);
+        // Cargo trims trailing whitespace from paths in build-script output.
+        if !name.ends_with(char::is_whitespace)
+            && std::fs::read(&loose).is_ok_and(|value| !value.starts_with(b"ref: "))
+        {
             println!("cargo:rerun-if-changed={}", loose.display());
             return;
         }
