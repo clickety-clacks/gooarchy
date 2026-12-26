@@ -3,7 +3,8 @@
 
 Runs the real QML, bridge and `gooarchy agent` command in a private headless
 Wayfire session. The codex, claude, ACP adapter and ghostty commands are
-stand-ins, so no account, network or model is used.
+stand-ins, so no account, network or model is used. The transcript journey uses
+QtTest to select text and send shortcuts in the conversation window.
 
   tests/ask-harness-e2e.py [--screenshots DIR]
 
@@ -96,7 +97,8 @@ IpcHandler {
   }
   function settings(): void { host.activeOverlay.settingsRequested() }
   function attach(): void {
-    host.activeOverlay.addImageAttachments([{ name: "dot.png", mimeType: "image/png", size: 8, data: "iVBORw0KGgo=" }])
+    host.activeOverlay.addImageAttachments([{ name: "dot.png", mimeType: "image/png", size: 69,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcGgAAAEEAMGam+LMAAAAAElFTkSuQmCC" }])
   }
   function pin(): void { host.pinActive() }
   function permission(mode: string): void { host.activeOverlay.setPermissionMode(mode) }
@@ -240,7 +242,9 @@ class AskHarness(unittest.TestCase):
         self.script("codex", HARNESS)
         self.script("claude", HARNESS)
         (self.base / "calls").touch()
-        adapter = [shutil.which("node"), str(self.base / "adapter.cjs")]
+        node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+        (self.bin / "node").symlink_to(node)
+        adapter = [node, str(self.base / "adapter.cjs")]
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.base / "home"), "E2E": str(self.base),
             "XDG_RUNTIME_DIR": str(self.runtime), "XDG_CONFIG_HOME": str(self.base / "config"),
@@ -299,8 +303,8 @@ class AskHarness(unittest.TestCase):
         self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
 
-    def ipc(self, *args, check=True):
-        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", "e2e", *args],
+    def ipc(self, *args, check=True, target="e2e"):
+        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", target, *args],
                                 env=self.env, capture_output=True, text=True)
         if result.returncode:
             if check:
@@ -531,6 +535,63 @@ class AskHarness(unittest.TestCase):
         self.send("hello")
         self.see("heard hello")
         self.assertFalse(any(call.startswith("ghostty") for call in self.calls()))
+
+    def test_transcript_keeps_prompt_and_reply_formatting(self):
+        shutil.copy(SOURCE / "tests/ask/TranscriptProbe.qml", self.app)
+        with (self.app / "qmldir").open("a") as qmldir:
+            qmldir.write("TranscriptProbe 1.0 TranscriptProbe.qml\n")
+        self.hook("Conversation.qml", "  id: root\n",
+                  "  TranscriptProbe { turns: messageRepeater; viewport: surface }\n")
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.launch()
+
+        def probe(action, *args):
+            return self.ipc(action, *map(str, args), target="transcript")
+
+        def row(index):
+            return json.loads(probe("row", index))
+
+        prompt = "**bold** [guide](https://example.test/)"
+        reply = "heard bold guide and an image"
+        self.ipc("attach")
+        self.send(prompt)
+        self.until(lambda: row(1).get("text") == reply, "the formatted reply")
+        self.until(lambda: self.ipc("promptFocused") == "true", "focus back in the composer")
+        self.assertEqual(row(0)["text"], prompt)
+        self.assertTrue(row(0)["italic"])
+        self.assertFalse(row(1)["italic"])
+        self.assertEqual(probe("link", 0, "guide"), "")
+        self.assertEqual(probe("link", 1, "guide"), "https://example.test/")
+        self.until(lambda: row(0)["imageBelowText"], "the submitted thumbnail under the prompt")
+        self.assertFalse(row(1)["imageBelowText"])
+
+        for index in (0, 1):
+            with self.subTest(row=index):
+                before = row(index)["size"]
+                probe("selectWord", index, "bold")
+                selected = row(index)
+                self.assertTrue(selected["focused"], selected)
+                self.assertEqual(selected["selected"].strip(), "bold")
+                self.assertEqual(selected["bold"], index == 1)
+                probe("zoomIn")
+                self.until(lambda: row(index)["size"] > before, "Ctrl+= in the selected turn")
+
+        # Fill the viewport with short exchanges. The last reply should come
+        # into view on its own, even after the reader selected transcript text.
+        history = "heard bold guide"
+        for turn in range(1, 7):
+            followup = f"follow up {turn}"
+            history += "+" + followup
+            self.send(followup)
+            reply_index = 2 * turn + 1
+            self.until(lambda: row(reply_index).get("text") == history, f"reply to {followup}")
+            self.until(lambda: self.ipc("promptFocused") == "true", "focus back in the composer")
+            self.assertEqual(row(2 * turn)["text"], followup)
+        self.until(lambda: row(reply_index)["tailInScrolledView"], "the latest reply in the scrolled viewport")
+        self.assertEqual(row(0)["text"], prompt)
+        self.assertTrue(row(0)["imageBelowText"])
+        self.assertEqual(row(1)["text"], reply)
 
     def test_missing_and_unresponsive_harnesses_are_named(self):
         self.settings_file(default={"harness": "codex"})
