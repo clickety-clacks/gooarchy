@@ -591,6 +591,10 @@ class AskHarness(unittest.TestCase):
     def test_clipboard_file_uris_beat_text_and_keep_order(self):
         self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")], edit_images=True)
 
+    def test_installed_calculator_replies(self):
+        subprocess.run([sys.executable, SOURCE / "tests/ask-calculator-e2e.py",
+                        self.app / "bridge/math.js"], env=self.env, check=True)
+
     def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
         for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
             with self.subTest(harness):
