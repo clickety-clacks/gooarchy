@@ -119,12 +119,12 @@ function mountDepth(root, mountPoint) {
 
 export function planPartitions(basePath, mountInfo, { excluded = EXCLUDED_DIRS } = {}) {
   const root = resolve(basePath);
-  let parsed = mountInfo ?? { mounts: [], incomplete: true };
+  let parsed = mountInfo;
   if (typeof parsed === "string") parsed = parseMountInfo(parsed);
-  else if (parsed.raw !== undefined) {
+  else if (parsed?.raw !== undefined) {
     parsed = parseMountInfo(parsed.raw);
     parsed.incomplete ||= Boolean(mountInfo.truncated);
-  }
+  } else parsed ||= { mounts: [], incomplete: true };
   const candidates = [];
   for (const mount of parsed.mounts || []) {
     const mountPoint = resolve(mount.mountPoint || "");
@@ -771,7 +771,7 @@ export class FileSearchCoordinator {
     this.cancelCurrent();
     const request = {
       generation, id: Number(message.id) || 0, query: String(message.query || "").trim(),
-      focused: message.focused === true, ranks: new Map(), rows: new Map(), repos: new Map(),
+      focused: message.focused === true, rows: new Map(), repos: new Map(),
       indexScores: new Map(), helpers: new Set(), scopeRoot: this.basePath,
       capped: false, repoCapped: false, fileIncomplete: false, repoIncomplete: false,
       planIncomplete: false, fileDone: false, repoDone: false,
@@ -898,6 +898,7 @@ export class FileSearchCoordinator {
   insertBounded(map, path, request, repo, modifiedMs = null) {
     // A metadata-less observation must not erase a known timestamp.
     map.set(path, repo ? true : modifiedTime(modifiedMs) ?? modifiedTime(map.get(path)));
+    request.ranks ??= new Map();
     if (!request.ranks.has(path))
       request.ranks.set(path, rankTuple(path, request.query, request.indexScores.get(path), request.scopeRoot));
     if (map.size <= this.maxEvidence) return;
@@ -960,7 +961,7 @@ export class FileSearchCoordinator {
       const absolute = resolve(path);
       if (candidate?.score) {
         request.indexScores.set(absolute, candidate.score);
-        request.ranks.delete(absolute);
+        request.ranks?.delete(absolute);
       }
       this.insertBounded(request.rows, absolute, request, false, candidate?.modifiedMs);
     }
