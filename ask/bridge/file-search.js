@@ -39,13 +39,11 @@ function modifiedTime(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function compareFiles(a, b, request, rows = request.rows) {
-  const left = modifiedTime(rows.get(a));
-  const right = modifiedTime(rows.get(b));
-  if (left !== right) {
-    if (left === null) return 1;
-    if (right === null) return -1;
-    return right - left;
+function compareMatches(a, b, request, repo = false) {
+  if (!repo) {
+    const left = modifiedTime(request.rows.get(a)) ?? -Infinity;
+    const right = modifiedTime(request.rows.get(b)) ?? -Infinity;
+    if (left !== right) return right - left;
   }
   return comparePaths(a, b, request.query, request.indexScores, request.scopeRoot);
 }
@@ -919,10 +917,12 @@ export class FileSearchCoordinator {
     // A metadata-less observation must not erase a known timestamp.
     map.set(path, repo ? true : modifiedTime(modifiedMs) ?? modifiedTime(map.get(path)));
     if (map.size <= this.maxEvidence) return;
-    const values = [...map.keys()].sort((a, b) => repo
-      ? comparePaths(a, b, request.query, request.indexScores, request.scopeRoot)
-      : compareFiles(a, b, request, map));
-    for (const value of values.slice(this.maxEvidence)) map.delete(value);
+    // Only one entry overflows. Evict the last equal match, as a stable sort would.
+    let worst;
+    for (const key of map.keys()) {
+      if (worst === undefined || compareMatches(key, worst, request, repo) >= 0) worst = key;
+    }
+    map.delete(worst);
     if (repo) request.repoCapped = true; else request.capped = true;
   }
 
@@ -1027,11 +1027,10 @@ export class FileSearchCoordinator {
       || (terminal && allExhausted(fileSources)));
     const repoComplete = !request.planIncomplete && !request.repoIncomplete && (request.repoDone
       || (terminal && allExhausted(repoSources)));
-    const rows = [...request.rows.keys()].sort((a, b) => compareFiles(a, b, request))
+    const rows = [...request.rows.keys()].sort((a, b) => compareMatches(a, b, request))
       .slice(0, this.maxResults).map((path) => ({ ...rowForPath(path, this.home),
         modifiedMs: modifiedTime(request.rows.get(path)) }));
-    const repos = [...request.repos.keys()].sort((a, b) => comparePaths(a, b, request.query,
-      request.indexScores, request.scopeRoot))
+    const repos = [...request.repos.keys()].sort((a, b) => compareMatches(a, b, request, true))
       .slice(0, this.maxResults).map((path) => rowForPath(path, this.home));
     this.emit({ id: request.id, query: request.query, basePath: this.basePath, rows,
       totalMatched: Math.min(request.rows.size, this.maxEvidence),
