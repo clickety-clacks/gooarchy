@@ -8,3 +8,4 @@ HarnessReadiness 1.0 HarnessReadiness.qml
 MenuSearch 1.0 MenuSearch.qml
 Settings 1.0 Settings.qml
 ShortcutFocus 1.0 ShortcutFocus.qml
+ScrollMotion 1.0 ScrollMotion.qml

@@ -3,11 +3,14 @@
 
 Runs the real QML, bridge and `gooarchy agent` command in a private headless
 Wayfire session. The codex, claude, ACP adapter and ghostty commands are
-stand-ins, so no account, network or model is used.
+stand-ins, so no account, network or model is used. The transcript journey uses
+QtTest to select text and send shortcuts in the conversation window.
 
   tests/ask-harness-e2e.py [--screenshots DIR]
 
-Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). Set
+Needs wayfire, quickshell, node, npm and cargo (grim for screenshots). The
+scroll journey also builds a Qt input plugin with c++, pkg-config and Qt 6
+Quick, Qml and Test. Set
 GOOARCHY_AGENT_BIN or ASK_NODE_MODULES to reuse a built tool or installed bridge
 dependencies. Run it on a test machine, not one in daily use.
 Set ASK_CLIPBOARD_EVIDENCE to retain the clipboard fixtures and received ACP
@@ -110,6 +113,16 @@ IpcHandler {
   function composer() {
     return all().find(function(node) { return node.placeholderText !== undefined && node.responsiveFontSize })
   }
+  function writeDraft(text: string): void { composer().text = text }
+  function removeImage(index: int): string {
+    var buttons = all().filter(function(node) {
+      return node.clicked && node.parent && node.parent.children
+        && Array.from(node.parent.children).some(function(child) { return child.text === "×" })
+    })
+    if (!buttons[index]) return "missing"
+    buttons[index].clicked(null)
+    return "ok"
+  }
   function attachments(): int { return host.activeOverlay.imageAttachments.length }
   function promptFocused(): string { return String(composer()?.activeFocus ?? false) }
   function draft(): string { return composer()?.text ?? "" }
@@ -122,7 +135,8 @@ IpcHandler {
   }
   function settings(): void { host.activeOverlay.settingsRequested() }
   function attach(): void {
-    host.activeOverlay.addImageAttachments([{ name: "dot.png", mimeType: "image/png", size: 8, data: "iVBORw0KGgo=" }])
+    host.activeOverlay.addImageAttachments([{ name: "dot.png", mimeType: "image/png", size: 69,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcGgAAAEEAMGam+LMAAAAAElFTkSuQmCC" }])
   }
   function pin(): void { host.pinActive() }
   function permission(mode: string): void { host.activeOverlay.setPermissionMode(mode) }
@@ -131,6 +145,153 @@ IpcHandler {
     return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
   }
 }
+'''
+
+# Kept with the driver so the single-script Arch journey can stage it.
+SCROLL_DRIVER = r'''
+import QtQuick
+import Quickshell.Io
+import AskTestInput 1.0
+
+IpcHandler {
+  target: "scroll"
+  required property Flickable transcript
+  required property ListView menu
+  required property ListView files
+  required property var conversation
+  required property var anchor
+  property real interruptedY: -1
+
+  property WindowInput input: WindowInput {}
+  property Flickable view: transcript
+
+  function showList(kind: string): void {
+    if (kind === "menu") {
+      conversation.enterSearchMode("files", "result")
+      view = menu
+    } else {
+      conversation.openFileBrowser("files", "result")
+      view = files
+    }
+  }
+
+  // The transcript normally wraps at its viewport width. Supply overflowing
+  // content to make a horizontal notch's destination observable.
+  function widen(): void { transcript.contentWidth = transcript.width * 2 }
+  function key(chord: string): void { input.key(view, chord) }
+  function notch(x: int, y: int): void {
+    input.wheel(view, Qt.point(0, 0), Qt.point(x * 120, y * 120), Qt.NoScrollPhase)
+  }
+  function stroke(dy: int): string {
+    input.wheel(view, Qt.point(0, dy), Qt.point(0, 0), Qt.ScrollBegin)
+    return String(view.contentY)
+  }
+
+  function releaseBeforeTailUpdate(): string {
+    stroke(-16)
+    input.wheel(view, Qt.point(0, -8), Qt.point(0, -8), Qt.ScrollUpdate)
+    input.wheel(view, Qt.point(0, 5), Qt.point(0, 0), Qt.ScrollEnd)
+    // A tail update in this same event turn must already yield to the
+    // release animation. A delayed fallback alone would snap to the bottom.
+    conversation.scrollToEnd()
+    return String(view.contentY)
+  }
+  function selectBeforeRelease(): string {
+    const position = stroke(-180)
+    input.key(view, "Down")
+    return position
+  }
+
+  function interruptAnchor(): void {
+    anchor.started.connect(touchAnchor)
+    conversation.anchorPrompt(0)
+  }
+  function touchAnchor() {
+    anchor.started.disconnect(touchAnchor)
+    Qt.callLater(function() {
+      // A one-pixel touch takes control without introducing a coast of its own.
+      if (anchor.running) interruptedY = Number(stroke(1))
+    })
+  }
+
+  function state(): string {
+    const top = view.contentY, bottom = top + view.height
+    let result = { x: view.contentX, y: top, min: view.originY, interruptedY,
+      max: view.originY + Math.max(0, view.contentHeight - view.height) }
+    if (view !== transcript) {
+      // Read instantiated delegates and painted shortcut hints independently
+      // of Ask's visible-range calculation.
+      const last = view.itemAtIndex(view.count - 1)
+      result.lastRowGap = last ? last.y + last.height - bottom : null
+      result.count = view.count
+      result.current = view.currentIndex
+      result.first = -1
+      result.secondShortcut = -1
+      for (const row of view.contentItem.children) {
+        if (row.index === undefined || row.y < top - 0.5 || row.y + row.height > bottom + 0.5) continue
+        if (result.first < 0 || row.index < result.first) result.first = row.index
+        for (const child of row.children) {
+          if (child.visible && child.text === "Ctrl+2") {
+            result.secondShortcut = row.index
+            result.path = row.modelData.absolutePath || row.modelData.path
+          }
+        }
+      }
+    }
+    return JSON.stringify(result)
+  }
+
+  // A header creates a real, nonzero ListView origin. Check it through
+  // wheel input without substituting scroll bounds or positioning methods.
+  property Component header: Component { Item { height: 64 } }
+  function layoutResults(): void {
+    view.header = header
+    // Keep the fixture's rows instantiated for geometric endpoint checks.
+    view.cacheBuffer = Math.ceil(view.contentHeight * 2)
+    view.forceLayout()
+  }
+}
+'''
+
+WINDOW_INPUT = r'''
+// Deliver input to the real Quick window so hit testing, focus and WheelHandler
+// all run. Qt Quick Test's mouseWheel helper only supplies angle deltas.
+#include <QCoreApplication>
+#include <QKeySequence>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTest>
+#include <QWheelEvent>
+#include <qqml.h>
+
+class WindowInput : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void wheel(QQuickItem *view, QPoint pixels, QPoint angles, int phase) {
+        auto *window = view->window();
+        const auto center = view->boundingRect().center();
+        const auto pos = view->mapToScene(center);
+        QWheelEvent event(pos, view->mapToGlobal(center), pixels, angles,
+                          Qt::NoButton, Qt::NoModifier, Qt::ScrollPhase(phase), false);
+        QCoreApplication::sendEvent(window, &event);
+    }
+
+    Q_INVOKABLE void key(QQuickItem *view, const QString &sequence) {
+        const auto chord = QKeySequence::fromString(sequence, QKeySequence::PortableText)[0];
+        QTest::keyClick(view->window(), chord.key(), chord.keyboardModifiers());
+    }
+};
+
+class InputPlugin : public QQmlExtensionPlugin {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
+    void registerTypes(const char *uri) override {
+        qmlRegisterType<WindowInput>(uri, 1, 0, "WindowInput");
+    }
+};
+
+#include "input.moc"
 '''
 
 HARNESS = r'''#!/bin/sh
@@ -179,7 +340,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   const send = message => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
-  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, _meta: { steering: { supported: process.env.E2E_IMAGE_EDITS === "1" } }, agentCapabilities: { promptCapabilities: { image: true } } } });
   if (method === "session/new") {
     if (fs.existsSync(`${base}/login-expired`))
       return send({ id, error: { code: -32000, message: "Authentication required" } });
@@ -197,6 +358,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     if (process.env.E2E_CLIPBOARD_PROMPTS)
       fs.appendFileSync(process.env.E2E_CLIPBOARD_PROMPTS, JSON.stringify(params.prompt) + "\n");
     const text = params.prompt[0].text, images = params.prompt.length - 1;
+    if (fs.existsSync(`${base}/hold-image-failure`)) {
+      const timer = setInterval(() => {
+        if (fs.existsSync(`${base}/hold-image-failure`)) return;
+        clearInterval(timer);
+        send({ id, error: { code: -32603, message: "Disposable provider failed the image prompt" } });
+      }, 50);
+      return;
+    }
     if (text === "crash") process.exit(9);
     if (fs.existsSync(`${base}/key-rejected`)) {
       fs.rmSync(`${base}/key-rejected`);
@@ -212,6 +381,67 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   }
   send({ id, result: {} });
 });
+'''
+
+TRANSCRIPT_PROBE = r'''
+import QtQuick
+import QtTest
+import Quickshell.Io
+
+Item {
+  id: probe
+  required property Repeater turns
+  required property Flickable viewport
+  parent: viewport
+  TestEvent { id: input }
+
+  function editor(row) {
+    return turns.itemAt(row)?.children.find(item => item.visible && item instanceof TextEdit)
+  }
+
+  // Sample a character inside the word in the laid-out document. This uses
+  // the same coordinates for the pointer selection and for the link hit test.
+  function point(editor, word) {
+    const position = editor.getText(0, editor.length).indexOf(word)
+    if (position < 0) return null
+    const rect = editor.positionToRectangle(position + 1)
+    return Qt.point(rect.x + 1, rect.y + rect.height / 2)
+  }
+
+  IpcHandler {
+    target: "transcript"
+    function row(index: int): string {
+      const editor = probe.editor(index)
+      if (!editor) return "{}"
+      const end = editor.positionToRectangle(editor.length)
+      const bottom = editor.mapToItem(probe.viewport, end.x, end.y + end.height).y
+      const strip = probe.turns.itemAt(index).children.find(item => item.visible && item instanceof ListView)
+      const image = strip?.itemAtIndex(0)
+      const reply = probe.turns.itemAt(index + 1)
+      const imageBelowText = image && strip.y >= editor.y + editor.contentHeight &&
+        reply && strip.mapToItem(reply, 0, strip.height).y <= 0
+      return JSON.stringify({
+        text: editor.getText(0, editor.length), italic: editor.font.italic,
+        size: editor.font.pixelSize, focused: editor.activeFocus,
+        selected: editor.selectedText, bold: editor.cursorSelection.font.bold,
+        imageBelowText: !!imageBelowText && image.status === Image.Ready && image.paintedWidth > 0,
+        tailInScrolledView: probe.viewport.contentY > probe.viewport.originY &&
+          bottom > 0 && bottom <= probe.viewport.height
+      })
+    }
+    function link(index: int, word: string): string {
+      const editor = probe.editor(index)
+      const p = probe.point(editor, word)
+      return p ? editor.linkAt(p.x, p.y) : ""
+    }
+    function selectWord(index: int, word: string): void {
+      const editor = probe.editor(index)
+      const p = probe.point(editor, word)
+      if (p) input.mouseDoubleClickSequence(editor, p.x, p.y, Qt.LeftButton, Qt.NoModifier, -1)
+    }
+    function zoomIn(): void { input.keyClick(Qt.Key_Equal, Qt.ControlModifier, -1) }
+  }
+}
 '''
 
 # A focused Wayland client owns all representations of a single clipboard offer.
@@ -305,7 +535,9 @@ class AskHarness(unittest.TestCase):
         self.script("codex", HARNESS)
         self.script("claude", HARNESS)
         (self.base / "calls").touch()
-        adapter = [shutil.which("node"), str(self.base / "adapter.cjs")]
+        node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+        (self.bin / "node").symlink_to(node)
+        adapter = [node, str(self.base / "adapter.cjs")]
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.base / "home"), "E2E": str(self.base),
             "XDG_RUNTIME_DIR": str(self.runtime), "XDG_CONFIG_HOME": str(self.base / "config"),
@@ -319,6 +551,38 @@ class AskHarness(unittest.TestCase):
         self.start(["wayfire", "-c", config], "wayfire.log")
         self.until(lambda: list(self.runtime.glob("wayland-?")), "the compositor")
         self.env["WAYLAND_DISPLAY"] = next(self.runtime.glob("wayland-?")).name
+
+    def enable_scroll_driver(self):
+        module = self.base / "imports/AskTestInput"
+        module.mkdir(parents=True)
+        (module / "qmldir").write_text("module AskTestInput\nplugin windowinput\n")
+        (module / "input.cpp").write_text(WINDOW_INPUT)
+        libexec = subprocess.check_output(
+            ["pkg-config", "--variable=libexecdir", "Qt6Core"], text=True).strip()
+        packages = ["Qt6Quick", "Qt6Test"]
+        flags = subprocess.check_output(["pkg-config", "--cflags", *packages], text=True).split()
+        libs = subprocess.check_output(["pkg-config", "--libs", *packages], text=True).split()
+        subprocess.run([Path(libexec) / "moc", *flags, "input.cpp", "-o", "input.moc"],
+                       cwd=module, check=True)
+        subprocess.run(["c++", "-std=c++17", "-shared", "-fPIC", "input.cpp",
+                        "-o", "libwindowinput.so", *flags, *libs], cwd=module, check=True)
+        self.env["QML_IMPORT_PATH"] = str(module.parent)
+        (self.app / "ScrollDriver.qml").write_text(SCROLL_DRIVER)
+        with (self.app / "qmldir").open("a") as qmldir:
+            qmldir.write("ScrollDriver 1.0 ScrollDriver.qml\n")
+        self.hook("Conversation.qml", "  id: root\n",
+                  "  ScrollDriver { conversation: root; anchor: anchorScroll; transcript: surface; menu: inlineResults; files: fileList }\n")
+        # Substitute search data, leaving query handling, delegates and actions
+        # in the shipped QML. Record which path the selected shortcut opened.
+        (self.app / "bridge/files.js").write_text("""
+import { createInterface } from 'node:readline'
+const rows = Array.from({length: 40}, (_, i) => ({ name: 'Result ' + i, path: '/fixture/' + i }))
+createInterface({input: process.stdin}).on('line', line => {
+  const {id, query} = JSON.parse(line)
+  console.log(JSON.stringify({id, rows: query === 'result' ? rows : [], complete: true}))
+})
+""")
+        self.script("xdg-open", '#!/bin/sh\nprintf "%s\\n" "$1" >> "$E2E/opened"\n')
 
     def script(self, name, text):
         path = self.bin / name
@@ -364,8 +628,8 @@ class AskHarness(unittest.TestCase):
         self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
 
-    def ipc(self, *args, check=True):
-        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", "e2e", *args],
+    def ipc(self, *args, check=True, target="e2e"):
+        result = subprocess.run(["qs", "-p", self.page, "ipc", "call", target, *args],
                                 env=self.env, capture_output=True, text=True)
         if result.returncode:
             if check:
@@ -410,21 +674,23 @@ class AskHarness(unittest.TestCase):
         # Every harness command outside the status and login ones is a failure.
         self.assertFalse((self.base / "unexpected").exists(), self.logs())
 
-    def stroke(self, *keys):
+    def wayfire(self, method, data):
         endpoint = self.until(lambda: next(self.runtime.glob("wayfire-*.socket"), None), "Wayfire IPC")
+        body = json.dumps({"method": method, "data": data}).encode()
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(WAIT)
+            peer.connect(str(endpoint))
+            peer.sendall(struct.pack("<I", len(body)) + body)
+            with peer.makefile("rb") as reply:
+                size, = struct.unpack("<I", reply.read(4))
+                self.assertNotIn("error", json.loads(reply.read(size)))
+
+    def stroke(self, *keys):
         for state, sequence in ((True, keys), (False, reversed(keys))):
             for key in sequence:
-                body = json.dumps({"method": "stipc/feed_key",
-                                   "data": {"key": "KEY_" + key, "state": state}}).encode()
-                with socket.socket(socket.AF_UNIX) as peer:
-                    peer.settimeout(WAIT)
-                    peer.connect(str(endpoint))
-                    peer.sendall(struct.pack("<I", len(body)) + body)
-                    with peer.makefile("rb") as reply:
-                        size, = struct.unpack("<I", reply.read(4))
-                        self.assertNotIn("error", json.loads(reply.read(size)))
+                self.wayfire("stipc/feed_key", {"key": "KEY_" + key, "state": state})
 
-    def check_clipboard_prompt(self, kind, expected):
+    def check_clipboard_prompt(self, kind, expected, edit_images=False):
         capture = self.base
         evidence = os.environ.get("ASK_CLIPBOARD_EVIDENCE")
         if evidence:
@@ -443,6 +709,8 @@ class AskHarness(unittest.TestCase):
             return types.returncode == 0 and required <= set(types.stdout.splitlines())
 
         self.until(offered, "the Wayland offer with competing text and image content")
+        if edit_images:
+            self.env["E2E_IMAGE_EDITS"] = "1"
         self.settings_file(default={"harness": "codex"})
         self.mark("codex-signed-in")
         self.launch()
@@ -450,22 +718,65 @@ class AskHarness(unittest.TestCase):
         self.stroke("LEFTCTRL", "V")
         self.until(lambda: self.ipc("attachments") == str(len(expected)), "the pasted image attachments")
         self.assertEqual(self.ipc("draft"), "")
-        self.send("describe")
-        self.see("heard describe and an image")
-        prompts = [json.loads(line) for line in prompt_log.read_text().splitlines()]
-        self.assertEqual(len(prompts), 1)
-        caption, *images = prompts[0]
-        self.assertEqual(caption, {"type": "text", "text": "describe"})
-        self.assertEqual(len(images), len(expected))
-        for block, (filename, mime) in zip(images, expected):
-            self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
-            self.assertEqual(base64.b64decode(block["data"], validate=True), (capture / filename).read_bytes())
+        def assert_prompt(index, text, files):
+            prompts = [json.loads(line) for line in prompt_log.read_text().splitlines()]
+            self.assertEqual(len(prompts), index + 1)
+            caption, *images = prompts[index]
+            self.assertEqual(caption, {"type": "text", "text": text})
+            self.assertEqual(len(images), len(files))
+            for block, (filename, mime) in zip(images, files):
+                self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
+                self.assertEqual(base64.b64decode(block["data"], validate=True), (capture / filename).read_bytes())
+
+        if edit_images:
+            # Remove the first draft thumbnail through its visible × control.
+            self.assertEqual(self.ipc("removeImage", "0"), "ok")
+            self.until(lambda: self.ipc("attachments") == "1", "one remaining draft image")
+            self.send("remaining")
+            self.see("heard remaining and an image")
+            assert_prompt(0, "remaining", expected[1:])
+            self.assertEqual(self.ipc("attachments"), "0")
+
+            # Paste again, submit, then compose another draft during the request.
+            self.stroke("LEFTCTRL", "V")
+            self.until(lambda: self.ipc("attachments") == "2", "the next image draft")
+            self.mark("hold-image-failure")
+            self.send("original")
+            self.until(lambda: prompt_log.exists() and len(prompt_log.read_text().splitlines()) == 2,
+                       "the submitted original at the provider")
+            self.ipc("writeDraft", "next draft")
+            self.mark("hold-image-failure", False)
+            self.see("Failed original: original")
+            # Text steering is allowed during a request; image paste waits for it to finish.
+            self.stroke("LEFTCTRL", "V")
+            self.until(lambda: self.ipc("attachments") == "2", "the independent draft images")
+            assert_prompt(1, "original", expected)
+            self.assertEqual(self.ipc("draft"), "next draft")
+            # The failed group's first image can be removed without changing the draft.
+            self.assertEqual(self.ipc("removeImage", "0"), "ok")
+            self.click("Retry original")
+            self.see("heard remaining+original and an image")
+            assert_prompt(2, "original", expected[1:])
+            self.assertEqual(self.ipc("draft"), "next draft")
+            self.assertEqual(self.ipc("attachments"), "2")
+            self.send("next draft")
+            self.see("heard remaining+original+next draft and an image")
+            assert_prompt(3, "next draft", expected)
+            self.assertEqual(self.ipc("attachments"), "0")
+        else:
+            self.send("describe")
+            self.see("heard describe and an image")
+            assert_prompt(0, "describe", expected)
 
     def test_clipboard_screenshot_beats_text(self):
         self.check_clipboard_prompt("screenshot", [("z first.png", "image/png")])
 
     def test_clipboard_file_uris_beat_text_and_keep_order(self):
-        self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")])
+        self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")], edit_images=True)
+
+    def test_installed_calculator_replies(self):
+        subprocess.run([sys.executable, SOURCE / "tests/ask-calculator-e2e.py",
+                        self.app / "bridge/math.js"], env=self.env, check=True)
 
     def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
         for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
@@ -654,6 +965,63 @@ class AskHarness(unittest.TestCase):
         self.see("heard hello")
         self.assertFalse(any(call.startswith("ghostty") for call in self.calls()))
 
+    def test_transcript_keeps_prompt_and_reply_formatting(self):
+        (self.app / "TranscriptProbe.qml").write_text(TRANSCRIPT_PROBE)
+        with (self.app / "qmldir").open("a") as qmldir:
+            qmldir.write("TranscriptProbe 1.0 TranscriptProbe.qml\n")
+        self.hook("Conversation.qml", "  id: root\n",
+                  "  TranscriptProbe { turns: messageRepeater; viewport: surface }\n")
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.launch()
+
+        def probe(action, *args):
+            return self.ipc(action, *map(str, args), target="transcript")
+
+        def row(index):
+            return json.loads(probe("row", index))
+
+        prompt = "**bold** [guide](https://example.test/)"
+        reply = "heard bold guide and an image"
+        self.ipc("attach")
+        self.send(prompt)
+        self.until(lambda: row(1).get("text") == reply, "the formatted reply")
+        self.until(lambda: self.ipc("promptFocused") == "true", "focus back in the composer")
+        self.assertEqual(row(0)["text"], prompt)
+        self.assertTrue(row(0)["italic"])
+        self.assertFalse(row(1)["italic"])
+        self.assertEqual(probe("link", 0, "guide"), "")
+        self.assertEqual(probe("link", 1, "guide"), "https://example.test/")
+        self.until(lambda: row(0)["imageBelowText"], "the submitted thumbnail under the prompt")
+        self.assertFalse(row(1)["imageBelowText"])
+
+        for index in (0, 1):
+            with self.subTest(row=index):
+                before = row(index)["size"]
+                probe("selectWord", index, "bold")
+                selected = row(index)
+                self.assertTrue(selected["focused"], selected)
+                self.assertEqual(selected["selected"].strip(), "bold")
+                self.assertEqual(selected["bold"], index == 1)
+                probe("zoomIn")
+                self.until(lambda: row(index)["size"] > before, "Ctrl+= in the selected turn")
+
+        # Fill the viewport with short exchanges. The last reply should come
+        # into view on its own, even after the reader selected transcript text.
+        history = "heard bold guide"
+        for turn in range(1, 7):
+            followup = f"follow up {turn}"
+            history += "+" + followup
+            self.send(followup)
+            reply_index = 2 * turn + 1
+            self.until(lambda: row(reply_index).get("text") == history, f"reply to {followup}")
+            self.until(lambda: self.ipc("promptFocused") == "true", "focus back in the composer")
+            self.assertEqual(row(2 * turn)["text"], followup)
+        self.until(lambda: row(reply_index)["tailInScrolledView"], "the latest reply in the scrolled viewport")
+        self.assertEqual(row(0)["text"], prompt)
+        self.assertTrue(row(0)["imageBelowText"])
+        self.assertEqual(row(1)["text"], reply)
+
     def test_missing_and_unresponsive_harnesses_are_named(self):
         self.settings_file(default={"harness": "codex"})
         (self.bin / "codex").unlink()
@@ -666,6 +1034,111 @@ class AskHarness(unittest.TestCase):
         self.mark("claude-broken")
         self.ipc("toggle")
         self.see("Claude Code is installed but did not answer")
+
+    def test_scroll_transcript_then_navigate_results(self):
+        self.enable_scroll_driver()
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        # The compositor's virtual pointer starts over the card, and hovering a
+        # result selects it. Rest it in a corner as a keyboard user would.
+        self.wayfire("stipc/move_cursor", {"x": 1, "y": 1})
+        self.launch()
+
+        def scroll(action, *args):
+            return self.ipc(action, *map(str, args), target="scroll")
+
+        def state():
+            return json.loads(scroll("state"))
+
+        def expect(predicate, description):
+            def observed():
+                current = state()
+                return current if predicate(current) else None
+            return self.until(observed, description)
+
+        def start_at_top():
+            scroll("stroke", 100000)
+            expect(lambda s: abs(s["y"] - s["min"]) <= 1, "the top of the viewport")
+            time.sleep(0.15)  # release the pixel gesture at the boundary
+            return state()["y"]
+
+        self.send("scrollback " * 260)
+        self.see("heard scrollback")
+        expect(lambda s: s["max"] > 600, "a transcript taller than the card")
+        top = start_at_top()
+        scroll("key", "PgDown")
+        expect(lambda s: s["y"] > top + 8, "PageDown to scroll the transcript")
+        start_at_top()
+        scroll("widen")
+        scroll("notch", -1, -1)
+        expect(lambda s: s["x"] > 20 and s["y"] > top + 20, "both axes of a transcript notch")
+        start_at_top()
+        sampled = float(scroll("stroke", -24))
+        self.assertAlmostEqual(sampled, top + 24, delta=1)
+        expect(lambda s: s["y"] > sampled + 8, "the transcript to coast after release")
+
+        start_at_top()
+        released = float(scroll("releaseBeforeTailUpdate"))
+        self.assertAlmostEqual(released, top + 24, delta=1)
+        expect(lambda s: s["y"] > released + 8, "the explicit release to continue moving")
+        scroll("stroke", -100000)
+        expect(lambda s: abs(s["y"] - s["max"]) <= 1, "the end of the transcript")
+        time.sleep(0.15)
+        scroll("interruptAnchor")
+        touched = expect(lambda s: s["interruptedY"] > top + 100, "wheel input during the glide")
+        time.sleep(0.45)  # past the anchor's original landing time
+        self.assertAlmostEqual(state()["y"], touched["interruptedY"], delta=1)
+
+        # Each result shortcut opens its path and dismisses the overlay.
+        for kind in ("menu", "files"):
+            with self.subTest(kind=kind):
+                if kind == "menu":
+                    self.ipc("toggle")  # close the long transcript
+                self.ipc("toggle")
+                self.until(lambda: self.ipc("promptFocused") == "true", "the new prompt")
+                scroll("showList", kind)
+                expect(lambda s: s.get("count", 0) >= 40 and s["secondShortcut"] >= 0,
+                       "the scrollable results and their shortcut labels")
+                scroll("layoutResults")
+                expect(lambda s: abs(s["min"]) > 1 and s["lastRowGap"] is not None,
+                       "the final result to be laid out at a nonzero list origin")
+                scroll("stroke", -100000)
+                bottom = expect(lambda s: abs(s["lastRowGap"]) <= 1,
+                                "the last row to meet the bottom of the viewport")
+                self.assertAlmostEqual(float(scroll("stroke", -100)), bottom["y"], delta=1)
+                top = start_at_top()
+                if kind == "files":
+                    selected_at = float(scroll("selectBeforeRelease"))
+                    self.assertAlmostEqual(selected_at, top + 180, delta=1)
+                    numbered = expect(lambda s: s["first"] > 0 and s["secondShortcut"] >= 0,
+                                      "numbered rows after Down cancels the pending release")
+                    self.assertEqual(numbered["current"], numbered["first"])
+                    self.assertAlmostEqual(numbered["y"], selected_at, delta=1)
+                    top = start_at_top()
+                scroll("key", "Ctrl+J")
+                expect(lambda s: s["y"] > top + 5, "Ctrl+J to scroll the list")
+                top = start_at_top()
+                scroll("notch", 0, -1)
+                expect(lambda s: s["y"] > top + 5, "a click-wheel notch to scroll the list")
+                top = start_at_top()
+                sampled = float(scroll("stroke", -400))
+                self.assertAlmostEqual(sampled, top + 400, delta=1)
+                expect(lambda s: s["y"] > sampled + 15, "the list to coast")
+                scroll("key", "Down")
+                settled = expect(lambda s: s["first"] > 0 and s["secondShortcut"] >= 0,
+                                 "numbered rows after the selection interrupts the coast")
+                self.assertEqual(settled["current"], settled["first"])
+                time.sleep(0.2)
+                self.assertAlmostEqual(state()["y"], settled["y"], delta=1)
+                self.assertEqual(settled["secondShortcut"], settled["first"] + 1)
+                scroll("key", "Ctrl+2")
+                self.assertEqual(state()["current"], settled["secondShortcut"])
+                scroll("key", "Ctrl+2" if kind == "menu" else "Return")
+                opened = self.base / "opened"
+                self.until(lambda: opened.exists() and opened.read_text().splitlines()[-1:] == [settled["path"]],
+                           "the file marked Ctrl+2 to open")
+                opened.unlink()
+                self.until(lambda: self.ipc("overlay") == "hidden", "the results to close")
 
     def test_menu_search_and_activation(self):
         self.hook("Conversation.qml", "  id: root\n", "  readonly property var e2eResults: inlineResults\n")
