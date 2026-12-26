@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check every Gooarchy system binary's source-version contract in isolation."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -37,12 +38,22 @@ def check_revision_rebuilds(root, temporary, environment):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
 
-    def build(*packages):
+    def build(*packages, expect_fresh=False):
         command = ["cargo", "build", "--locked"]
         for package in packages:
             command.extend(["-p", package])
         build_env = {**environment, "GIT_CEILING_DIRECTORIES": str(checkout)}
-        subprocess.run(command, cwd=checkout / "system-tools", env=build_env, check=True)
+        if expect_fresh:
+            output = subprocess.check_output(
+                [*command, "--message-format=json"], cwd=checkout / "system-tools",
+                env=build_env, text=True,
+            )
+            for line in output.splitlines():
+                event = json.loads(line)
+                if event["reason"] == "compiler-artifact" and not event["fresh"]:
+                    raise SystemExit(f"unrelated tag triggered a rebuild of {event['target']['name']}")
+        else:
+            subprocess.run(command, cwd=checkout / "system-tools", env=build_env, check=True)
 
     binaries = Path(environment["CARGO_TARGET_DIR"]) / "debug"
 
@@ -88,6 +99,17 @@ def check_revision_rebuilds(root, temporary, environment):
     check_versions()
     advance("advance detached HEAD in newline path")
     check_versions()
+
+    # Reuse the standalone clone at an ordinary path for incremental freshness.
+    checkout = checkout.rename(temporary / "ordinary")
+    for state in ("detached", "loose"):
+        if state == "loose":
+            git("switch", "-c", "ordinary-branch")
+        check_versions()
+        git("tag", f"unrelated-{state}")
+        build("gooarchy-source", "gooarchy-software", expect_fresh=True)
+        advance(f"advance ordinary {state} HEAD")
+        check_versions()
 
 
 def main() -> None:
