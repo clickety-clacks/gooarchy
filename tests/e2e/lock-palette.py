@@ -87,18 +87,24 @@ fn main() {
             if entry.name != 'gooarchy-flavorings':
                 mounts += ['--ro-bind', str(entry), str(entry)]
 
-    def lookup():
+    def run_in_namespace(command):
         return subprocess.check_output([
             'bwrap', '--ro-bind', '/', '/', '--unshare-net', '--unshare-pid',
-            '--die-with-parent', *mounts, '--ro-bind', str(helper), '/usr/lib/gooarchy-flavorings',
+            '--die-with-parent', '--dev', '/dev', *mounts, '--ro-bind', str(helper), '/usr/lib/gooarchy-flavorings',
             '--ro-bind', str(share), '/usr/share/gooarchy-flavorings',
-            str(workspace / 'target/debug/gooarchy-lock')], env=env, text=True).strip()
+            *command], env=env, text=True).strip()
+
+    def lookup():
+        return run_in_namespace([str(workspace / 'target/debug/gooarchy-lock')])
 
     for mode, portal_value in [('light', '2'), ('dark', '1')]:
         env['TEST_MODE'] = portal_value
         colors = tomllib.loads((share / f'themes/watercolor-dream-{mode}/colors.toml').read_text())
         expected = ' '.join(colors[key][1:].lower() for key in ('background', 'foreground', 'accent'))
-        assert lookup() == expected, mode
+        selected = run_in_namespace(['/usr/lib/gooarchy-flavorings/gooarchy-theme-lookup'])
+        assert selected == f'/usr/share/gooarchy-flavorings/themes/watercolor-dream-{mode}', selected
+        actual = lookup()
+        assert actual == expected, (mode, actual, expected)
         print(f'PASS selected {mode} palette via pinned installed helper')
     # An unavailable selected catalogue falls back to the renderer defaults.
     shutil.rmtree(share / 'themes')
