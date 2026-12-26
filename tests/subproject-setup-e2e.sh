@@ -35,6 +35,9 @@ if [[ -n ${GOOARCHY_REVISION:-} ]] || git cat-file -e HEAD:tests/e2e/distro/run 
         exit 1
     fi
     test "$(git -C "$tmp/system-tools/system-tools" rev-parse --verify HEAD)" = "$source_commit"
+    test "$(git -C "$tmp/system-tools" rev-parse --is-shallow-repository)" = true
+    test -z "$(git -C "$tmp/system-tools" remote)"
+    test ! -s "$tmp/system-tools/.git/objects/info/alternates"
     git -C "$tmp/system-tools" fsck --full
     echo "Staged System Tools source resolved $source_commit."
     test -z "$(git status --porcelain --untracked-files=all)"
