@@ -1,0 +1,32 @@
+name: Ask calculator E2E
+
+on:
+  pull_request:
+    paths:
+      - ask/bridge/math.js
+      - ask/bridge/package*.json
+      - tests/ask-calculator-e2e.py
+      - tests/ask-harness-e2e.py
+      - .github/workflows/ask-calculator-e2e.yml
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  calculator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exercise the staged Ask calculator
+        run: |
+          bridge="$RUNNER_TEMP/pkg/usr/share/gooarchy/ask/bridge"
+          mkdir -p "$bridge"
+          cp ask/bridge/{math.js,package.json,package-lock.json} "$bridge/"
+          npm ci --prefix "$bridge" --omit=optional --ignore-scripts --no-audit --no-fund
+          python3 tests/ask-calculator-e2e.py "$bridge/math.js"
