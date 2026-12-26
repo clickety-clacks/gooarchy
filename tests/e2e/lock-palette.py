@@ -78,10 +78,19 @@ fn main() {
     env.update(XDG_CONFIG_HOME=str(config.parent), PATH=f'{commands}:/usr/bin:/bin',
                DBUS_SESSION_BUS_ADDRESS='unix:path=/nonexistent', HOME=str(scratch))
 
+    # Writable namespace directories let us add package mountpoints even on a
+    # host that has never installed Flavorings. Existing entries stay read-only.
+    mounts = []
+    for directory in ('/usr/lib', '/usr/share'):
+        mounts += ['--tmpfs', directory]
+        for entry in sorted(Path(directory).iterdir()):
+            if entry.name != 'gooarchy-flavorings':
+                mounts += ['--ro-bind', str(entry), str(entry)]
+
     def lookup():
         return subprocess.check_output([
             'bwrap', '--ro-bind', '/', '/', '--unshare-net', '--unshare-pid',
-            '--die-with-parent', '--ro-bind', str(helper), '/usr/lib/gooarchy-flavorings',
+            '--die-with-parent', *mounts, '--ro-bind', str(helper), '/usr/lib/gooarchy-flavorings',
             '--ro-bind', str(share), '/usr/share/gooarchy-flavorings',
             str(workspace / 'target/debug/gooarchy-lock')], env=env, text=True).strip()
 
