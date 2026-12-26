@@ -17,11 +17,24 @@ git checkout --quiet --detach "$revision"
 # revision with GOOARCHY_REVISION. Afterward a regular checkout supplies them.
 if [[ -n ${GOOARCHY_REVISION:-} ]] || git cat-file -e HEAD:tests/e2e/distro/run 2>/dev/null; then
     source_commit=$(git -C "$root" rev-parse "${GOOARCHY_REVISION:-HEAD}^{commit}")
-    GOOARCHY_REVISION=$source_commit tools/setup-subproject
+    export GOOARCHY_REVISION=$source_commit
+    (
+        unset GOOARCHY_TEST_IMAGE GOOARCHY_VM_IMAGE_SHA256 GOOARCHY_VM_SSH_PORT
+        tools/setup-subproject
+    )
     for harness in org-e2e ask/org-e2e system-tools/org-e2e; do
         test -x "$harness/run"
-        test -s "$harness/native-input.tar"
+        test -s "$harness/journey.sh"
     done
+    test -s system-tools/org-e2e/native-input.tar
+    test -z "$(git status --porcelain --untracked-files=all)"
+    echo "Checkout setup prepared all three roots without VM settings and kept Git clean."
+
+    # Configure the VM profiles at the same roots for the selected fixture.
+    tools/setup-subproject . distro
+    tools/setup-subproject ask
+    test -s ask/org-e2e/native-input.tar
+    test -z "$(git status --porcelain --untracked-files=all)"
     mkdir "$tmp/distro"
     tar -xOf org-e2e/native-input.tar source.tar | tar -xf - -C "$tmp/distro"
     test "$(git -C "$tmp/distro" rev-parse HEAD)" = "$source_commit"
