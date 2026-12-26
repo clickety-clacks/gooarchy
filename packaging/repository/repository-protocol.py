@@ -264,7 +264,8 @@ def package_info(path: Path) -> dict[str, str]:
     return parse_package_info(completed.stdout, path.name)
 
 
-def build_info(path: Path) -> dict[str, str]:
+def build_info_details(path: Path) -> dict[str, Any]:
+    """Read both build identity and installed package records from .BUILDINFO."""
     completed = subprocess.run(
         ["bsdtar", "-xOf", str(path), ".BUILDINFO"],
         check=False,
@@ -283,6 +284,7 @@ def build_info(path: Path) -> dict[str, str]:
         if len(fields.get(field, [])) != 1 or not fields[field][0]:
             fail(f"{path.name} build metadata must contain exactly one non-empty {field} field")
     return {
+        "installed": fields.get("installed", []),
         "name": fields["pkgname"][0],
         "version": fields["pkgver"][0],
         "arch": fields["pkgarch"][0],
@@ -291,25 +293,10 @@ def build_info(path: Path) -> dict[str, str]:
     }
 
 
-def build_info_details(path: Path) -> dict[str, Any]:
-    """Return the pinned build identity plus repeated installed package records."""
-    completed = subprocess.run(
-        ["bsdtar", "-xOf", str(path), ".BUILDINFO"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        fail(f"cannot read build metadata from {path.name}")
-    fields: dict[str, list[str]] = {}
-    for line in completed.stdout.splitlines():
-        if " = " not in line:
-            continue
-        key, value = line.split(" = ", 1)
-        fields.setdefault(key, []).append(value)
-    identity = build_info(path)
-    installed = fields.get("installed", [])
-    return {**identity, "installed": installed}
+def build_info(path: Path) -> dict[str, str]:
+    identity = build_info_details(path)
+    del identity["installed"]
+    return identity
 
 
 def package_dependencies(path: Path) -> list[str]:
