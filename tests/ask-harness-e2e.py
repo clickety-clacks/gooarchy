@@ -74,6 +74,26 @@ IpcHandler {
     }
     return "ok"
   }
+  function menuQuery(text: string): bool {
+    var prompt = composer()
+    if (!prompt) return false
+    prompt.text = text
+    return true
+  }
+  function menuLabels(): string {
+    var model = host.activeOverlay.e2eResults.model
+    return JSON.stringify(model.map(row => row.label))
+  }
+  function menuSelect(label: string): bool {
+    var overlay = host.activeOverlay
+    overlay.menuIndex = overlay.e2eResults.model.findIndex(row => row.label === label)
+    return overlay.menuSelected
+  }
+  function menuReturn(modifier: string): bool {
+    var flags = { plain: Qt.NoModifier, shift: Qt.ShiftModifier,
+                  ctrl: Qt.ControlModifier, alt: Qt.AltModifier }
+    return host.activeOverlay.menuActivate(flags[modifier])
+  }
   function pick(value: string): string {
     var node = all().find(function(item) { return item.visible && item.textRole === "label" })
     var index = node ? node.indexOfValue(value) : -1
@@ -544,6 +564,141 @@ class AskHarness(unittest.TestCase):
         self.mark("claude-broken")
         self.ipc("toggle")
         self.see("Claude Code is installed but did not answer")
+
+    def test_menu_search_and_activation(self):
+        self.hook("Conversation.qml", "  id: root\n", "  readonly property var e2eResults: inlineResults\n")
+        # Use real desktop entries, calculator, menu delegates and action routing.
+        # The file bridge's stdout is staged so even a fast runner sees partial results.
+        data = self.base / "data"
+        applications = data / "applications"
+        applications.mkdir(parents=True)
+        self.env["XDG_DATA_HOME"] = str(data)
+        apps = [f"2+3 App {i:02}" for i in range(24)]
+
+        def install_app(desktop_id, name):
+            entry = applications / f"{desktop_id}.desktop"
+            entry.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true\n")
+            return entry
+
+        for i, name in enumerate(apps):
+            install_app(f"menu-{i}", name)
+        files = [f"File {i:02}" for i in range(24)]
+        repos = [f"Repo {i:02}" for i in range(24)]
+        home = self.base / "home"
+
+        def matches(names):
+            return [dict(name=name, path=str(home / name), relativePath=name) for name in names]
+
+        (self.base / "matches.json").write_text(json.dumps(dict(rows=matches(files), repos=matches(repos))))
+        (self.app / "bridge/files.js").write_text("""
+import fs from "node:fs";
+import { createInterface } from "node:readline";
+const base = process.env.E2E;
+const { rows, repos } = JSON.parse(fs.readFileSync(base + "/matches.json"));
+createInterface({ input: process.stdin }).on("line", line => {
+  const { id, query } = JSON.parse(line);
+  const send = data => console.log(JSON.stringify({ id, ...data }));
+  if (query === "single") return send({ rows: rows.slice(-1), repos: repos.slice(-1),
+                                       repoCapped: true, complete: false, repoComplete: false });
+  if (query !== "2+3") return send({ rows: [], repos: [] });
+  send({ rows: rows.slice(0, 1), repos: repos.slice(0, 1), repoCapped: true,
+         complete: false, repoComplete: false });
+  const finish = () => {
+    if (!fs.existsSync(base + "/finish-menu-search")) return setTimeout(finish, 30);
+    send({ rows, totalMatched: 75, capped: true });
+    send({ id: id - 1, rows: [], repos: [] });  // late reply to the previous query
+    send({ repoOnly: true, repos, repoTotalMatched: repos.length });
+  };
+  finish();
+});
+""")
+        record_action = """#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+with (Path(os.environ["E2E"]) / "calls").open("a") as calls:
+    print(json.dumps([Path(sys.argv[0]).name, *sys.argv[1:]]), file=calls)
+"""
+        for name in ("wl-copy", "gtk-launch", "ghostty", "gdbus", "view-file", "edit-file"):
+            self.script(name, record_action)
+        (self.base / "config/gooarchy/ask.json").write_text(json.dumps(
+            dict(fileOpenCommand=["view-file"], fileEditCommand=["edit-file"])))
+        self.launch()
+
+        def search(text):
+            if self.ipc("overlay") == "hidden":
+                self.ipc("toggle")
+            self.until(lambda: self.ipc("menuQuery", text) == "true", "the prompt box")
+
+        def labels():
+            return json.loads(self.ipc("menuLabels"))
+
+        def select(label):
+            self.assertEqual(self.ipc("menuSelect", label), "true", self.logs())
+
+        def activate(label, modifier="plain"):
+            select(label)
+            self.assertEqual(self.ipc("menuReturn", modifier), "true", self.logs())
+
+        search("2+3")
+        partial = ["24 apps", *apps[:2], files[0], "1+ repositories", "2 + 3 = 5", repos[0], *apps[2:17]]
+        # Three individual slots belong to the file, repo and calculator.
+        self.until(lambda: labels() == partial, f"partial search results {partial}")
+        # Keep the query and its path stream open while the desktop catalog changes.
+        exact_match = install_app("exact-match", "2+3")
+        self.until(lambda: labels()[:3] == ["25 apps", "2+3", apps[0]], "the new top-ranked app")
+        exact_match.unlink()
+        self.until(lambda: labels() == partial, "the original ranking after uninstall")
+        select(files[0])
+        self.mark("finish-menu-search")
+        combined = ["24 apps", *apps[:2], "75+ files", "24 repositories", "2 + 3 = 5",
+                    *files[:2], *repos[:2]]
+        for i in range(2, 6):
+            combined.extend((apps[i], files[i], repos[i]))
+        combined.append(apps[6])  # the twentieth individual, including the calculator
+        self.until(lambda: labels() == combined, f"balanced search results {combined}")
+
+        def expect_action(*args):
+            call = json.dumps(args)
+            self.until(lambda: call in self.calls(), call)
+            self.assertEqual(self.ipc("overlay"), "hidden")
+
+        # File 00 moved when the summary headers appeared. Return must follow it.
+        self.assertEqual(self.ipc("menuReturn", "plain"), "true")
+        expect_action("view-file", str(home / files[0]))
+        for summary, names, modifier, args in (
+            ("24 apps", apps, "plain", ["gtk-launch", "--", "menu-23"]),
+            ("75+ files", files, "alt", ["edit-file", str(home / files[-1])]),
+            ("24 repositories", repos, "plain", ["ghostty", f"--working-directory={home / repos[-1]}"]),
+        ):
+            with self.subTest(bucket=summary):
+                search("2+3")
+                self.until(lambda: labels() == combined, "the combined menu")
+                activate(summary)
+                self.until(lambda: labels() == [summary, *names], f"all rows under {summary}")
+                activate(names[-1], modifier)
+                expect_action(*args)
+
+        search("@single")
+        self.until(lambda: labels() == [files[-1]], "a directly actionable file")
+        activate(files[-1], "shift")
+        expect_action("wl-copy", str(home / files[-1]))
+        search("^single")
+        self.until(lambda: labels() == ["1+ repositories", repos[-1]], "a capped repository count")
+        activate(repos[-1], "ctrl")
+        expect_action("gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+                      "--object-path", "/org/freedesktop/FileManager1", "--method",
+                      "org.freedesktop.FileManager1.ShowItems", json.dumps([(home / repos[-1]).as_uri()]), "")
+
+        search("2+3")
+        self.until(lambda: labels() == combined, "the combined menu before changing the query")
+        search("menu-19")
+        self.until(lambda: labels() == [apps[19]], "a single app matching the new query")
+        search("")
+        self.assertEqual(labels(), [])
+        search("2+3")
+        self.until(lambda: labels() == combined, "the rebuilt menu after clearing the prompt")
+        activate("2 + 3 = 5")
+        expect_action("wl-copy", "5")
 
     def test_settings_has_one_harness_choice(self):
         self.settings_file(default={"harness": "codex", "model": {"harness": "codex", "id": "codex-two"}})
