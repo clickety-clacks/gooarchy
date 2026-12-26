@@ -253,6 +253,10 @@ In order:
 
 ## Creating a subproject
 
+Run `tools/setup-subproject` with no arguments during fleet checkout setup to
+prepare the distro at the repository root, Ask at `ask/`, and the CLI workspace
+at `system-tools/`. Supply the VM image settings described below.
+
 On a fleet submission client, run `tools/setup-subproject DIRECTORY` to create
 a component directory with its end-to-end harness. Set `ORG_E2E_RUNNER` to
 the shared Python runner or install `org-e2e` on PATH. Setup stages committed
