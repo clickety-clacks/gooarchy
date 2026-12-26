@@ -1880,7 +1880,8 @@ test_mixed_preset_selected_entry_regeneration() {
 test_preset_assignment_edge() {
   local preset=/etc/mkinitcpio.d/linux.preset saved=$test_root/linux.preset.saved
   local variant entry key stale packages_before database_before etc_before modules_before status error_ok image_hash_ok original_hash
-  local -a variants=(duplicate-presets appended-presets duplicate-image appended-image)
+  local -a variants=(duplicate-presets appended-presets duplicate-image appended-image
+    duplicate-uki duplicate-config appended-options inherited-dynamic-options)
   if [[ ! -f $preset || -e $saved ]]; then
     fixture_refuse 'C1 preset assignment-edge fixture' 'Linux preset missing or another preset backup is active'
     return 75
@@ -1928,6 +1929,20 @@ test_preset_assignment_edge() {
         ;;
       appended-presets)
         printf '\nPRESETS+=(gooarchy-c1-edge)\n' | sudo tee -a "$preset" >/dev/null
+        ;;
+      duplicate-uki)
+        printf '\n%s_uki="/boot/edge.efi"\n%s_uki="/boot/edge.efi"\n' "$entry" "$entry" | sudo tee -a "$preset" >/dev/null
+        ;;
+      duplicate-config)
+        printf '\n%s_config="/etc/mkinitcpio.conf"\n%s_config="/etc/mkinitcpio.conf"\n' "$entry" "$entry" | sudo tee -a "$preset" >/dev/null
+        ;;
+      appended-options)
+        printf '\n%s_options+=" --verbose"\n' "$entry" | sudo tee -a "$preset" >/dev/null
+        ;;
+      inherited-dynamic-options)
+        # An entry without options inherits ALL_options, including unresolved expressions.
+        sudo sed -i -E "/^[[:space:]]*(${entry}_options|ALL_options)[[:space:]]*\+?=/d" "$preset"
+        printf '\nALL_options="$preset_options"\n' | sudo tee -a "$preset" >/dev/null
         ;;
       duplicate-image|appended-image)
         stale=${NV_TEST_IMAGES[0]}.gooarchy-c1-${test_stamp}-${variant}
