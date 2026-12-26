@@ -13,6 +13,24 @@ git clone --quiet --local --no-checkout "$root" "$tmp/checkout"
 cd "$tmp/checkout"
 revision=$(git -C "$root" rev-parse HEAD)
 git checkout --quiet --detach "$revision"
+# Before the native profiles land together, select their locally fetched
+# revision with GOOARCHY_REVISION. Afterward a regular checkout supplies them.
+if [[ -n ${GOOARCHY_REVISION:-} ]] || git cat-file -e HEAD:tests/e2e/distro/run 2>/dev/null; then
+    source_commit=$(git -C "$root" rev-parse "${GOOARCHY_REVISION:-HEAD}^{commit}")
+    GOOARCHY_REVISION=$source_commit tools/setup-subproject
+    for harness in org-e2e ask/org-e2e system-tools/org-e2e; do
+        test -x "$harness/run"
+        test -s "$harness/native-input.tar"
+    done
+    mkdir "$tmp/distro"
+    tar -xOf org-e2e/native-input.tar source.tar | tar -xf - -C "$tmp/distro"
+    test "$(git -C "$tmp/distro" rev-parse HEAD)" = "$source_commit"
+    test "$(git -C "$tmp/distro" rev-parse --is-shallow-repository)" = false
+    git -C "$root" rev-list "$source_commit" | sort > "$tmp/expected-history"
+    git -C "$tmp/distro" rev-list HEAD | sort > "$tmp/staged-history"
+    cmp "$tmp/expected-history" "$tmp/staged-history"
+    echo "Checkout setup staged all three harnesses and complete Distro history."
+fi
 export GOOARCHY_REVISION=$revision
 
 # A working-tree copy would run this failure in place of the product assertions.
