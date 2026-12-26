@@ -1,8 +1,6 @@
 use crate::commands::{Runner, args, output_text};
-use common::Failure;
+use common::{BUILD_COMMIT, Failure};
 use std::io::Write;
-
-const BUILD_COMMIT: &str = env!("GOOARCHY_SOFTWARE_BUILD_COMMIT");
 
 pub fn report(runner: &Runner, output: &mut impl Write) -> Result<(), Failure> {
     let gooarchy = installed_package(runner, "gooarchy")?;
