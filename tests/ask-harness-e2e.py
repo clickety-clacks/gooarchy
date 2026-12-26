@@ -591,19 +591,21 @@ createInterface({input: process.stdin}).on('line', line => {
         # Every harness command outside the status and login ones is a failure.
         self.assertFalse((self.base / "unexpected").exists(), self.logs())
 
-    def stroke(self, *keys):
+    def wayfire(self, method, data):
         endpoint = self.until(lambda: next(self.runtime.glob("wayfire-*.socket"), None), "Wayfire IPC")
+        body = json.dumps({"method": method, "data": data}).encode()
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(WAIT)
+            peer.connect(str(endpoint))
+            peer.sendall(struct.pack("<I", len(body)) + body)
+            with peer.makefile("rb") as reply:
+                size, = struct.unpack("<I", reply.read(4))
+                self.assertNotIn("error", json.loads(reply.read(size)))
+
+    def stroke(self, *keys):
         for state, sequence in ((True, keys), (False, reversed(keys))):
             for key in sequence:
-                body = json.dumps({"method": "stipc/feed_key",
-                                   "data": {"key": "KEY_" + key, "state": state}}).encode()
-                with socket.socket(socket.AF_UNIX) as peer:
-                    peer.settimeout(WAIT)
-                    peer.connect(str(endpoint))
-                    peer.sendall(struct.pack("<I", len(body)) + body)
-                    with peer.makefile("rb") as reply:
-                        size, = struct.unpack("<I", reply.read(4))
-                        self.assertNotIn("error", json.loads(reply.read(size)))
+                self.wayfire("stipc/feed_key", {"key": "KEY_" + key, "state": state})
 
     def check_clipboard_prompt(self, kind, expected):
         capture = self.base
@@ -852,6 +854,9 @@ createInterface({input: process.stdin}).on('line', line => {
         self.enable_scroll_driver()
         self.settings_file(default={"harness": "codex"})
         self.mark("codex-signed-in")
+        # The compositor's virtual pointer starts over the card, and hovering a
+        # result selects it. Rest it in a corner as a keyboard user would.
+        self.wayfire("stipc/move_cursor", {"x": 1, "y": 1})
         self.launch()
 
         def scroll(action, *args):
