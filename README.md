@@ -250,3 +250,31 @@ In order:
 7. **Updates**: an update command with migrations for user and system configuration.
 8. **First run**: onboarding that respects Scottland's attention model.
 9. **Releases**: versioned releases, release channels and support commitments.
+
+## Creating a subproject
+
+On a fleet submission client, run `tools/setup-subproject DIRECTORY` to create
+a component directory with its end-to-end harness. Set `ORG_E2E_RUNNER` to
+the shared Python runner or install `org-e2e` on PATH. Setup stages committed
+source from HEAD. Set `GOOARCHY_REVISION` to test another locally available
+revision. Rerun setup after committing changes to refresh the source bundle.
+Local edits to the generated journey and extra fixtures are preserved.
+
+| Example setup | Run from the created directory |
+| --- | --- |
+| `tools/setup-subproject components/ask` | `sh org-e2e/run linux-vm --memory-mib 4608 --cpus 2` |
+| `tools/setup-subproject components/system-tools` | `sh org-e2e/run linux` |
+| `tools/setup-subproject components/distro` | `sh org-e2e/run linux-vm --memory-mib 6144 --cpus 4 --seconds 10800` |
+
+Ask boots an Arch overlay and runs the private Wayfire session suite. Distro
+boots and installs from a clean Git checkout on a reserved KVM host. Both
+require the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
+`GOOARCHY_VM_IMAGE_SHA256` at setup. Distro also needs an available
+loopback port in `GOOARCHY_VM_SSH_PORT`. System Tools builds the CLI in a
+disposable Linux guest and checks launcher installation and removal.
+
+For a differently named directory, pass the profile as the second argument.
+For a new component, pass its native command, for example
+`tools/setup-subproject components/editor -- tests/editor/run` after committing
+the journey. The command runs at the root of the staged revision. Select the
+platform its dependencies require when invoking `org-e2e/run`.

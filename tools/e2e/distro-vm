@@ -1,0 +1,17 @@
+# Run inside a reserved Linux VM host allocation.
+set -euo pipefail
+pool=${ORG_E2E_POOL_ROOT:?Select the linux-vm platform}
+export GOOARCHY_VM_DIR="$pool/disks/$POOL_RUN_ID"
+export GOOARCHY_VM_IMAGE_URL="file://$pool/images/$1" GOOARCHY_VM_IMAGE_SHA256="$2"
+export GOOARCHY_VM_MEMORY=4608 GOOARCHY_VM_CPUS="$POOL_CPUS" GOOARCHY_VM_GPU=software GOOARCHY_VM_SSH_PORT="$3"
+mkdir -p "$GOOARCHY_VM_DIR/images"
+test -r "$pool/images/$1"
+ln -s "$pool/images/$1" "$GOOARCHY_VM_DIR/images/$1"
+keep_reports() {
+  if [[ -d $GOOARCHY_VM_DIR/artifacts ]]; then
+    cp -r "$GOOARCHY_VM_DIR/artifacts" "$pool/results/$POOL_RUN_ID/"
+  fi
+}
+trap keep_reports EXIT
+git rev-parse HEAD
+tests/e2e/distro/run

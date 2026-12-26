@@ -3,3 +3,4 @@ __pycache__/
 target/
 /build/
 /ask/bridge/node_modules/
+org-e2e/native-input.tar

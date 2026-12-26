@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Create a component directory and stage its committed native journey.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+runner=${ORG_E2E_RUNNER:-$(command -v org-e2e || :)}
+: "${runner:?Set ORG_E2E_RUNNER or install org-e2e on PATH}"
+project=${1:?Usage: tools/setup-subproject DIRECTORY [ask|system-tools|distro|-- COMMAND ...]}
+shift
+profile=${1:-$(basename -- "$project")}
+if (($#)); then shift; fi
+rev=$(git -C "$root" rev-parse --verify --end-of-options "${GOOARCHY_REVISION:-HEAD}^{commit}")
+setup=(python3 "$runner" setup "$project")
+source_args=(--repo "$root" --rev "$rev")
+
+case "$profile" in
+  --) exec "${setup[@]}" "${source_args[@]}" -- "$@" ;;
+  ask|system-tools|distro) ;;
+  *) echo 'Supply -- followed by the new component’s native journey command.' >&2; exit 2 ;;
+esac
+if (($#)); then echo "Unexpected arguments for $profile" >&2; exit 2; fi
+if [[ $profile == ask ]]; then
+  entry=tests/ask-harness-e2e.py
+else
+  entry=tests/e2e/$profile/run
+fi
+git -C "$root" cat-file -e "$rev:$entry"
+
+if [[ $profile == system-tools ]]; then
+  exec "${setup[@]}" "${source_args[@]}" -- bash -c \
+    'export PATH="$HOME/.cargo/bin:$PATH"; exec tests/e2e/system-tools/run'
+fi
+
+# Both VM profiles use an immutable backing image selected by the test fleet.
+image=${GOOARCHY_TEST_IMAGE:?Supply the Arch image filename from the test pool}
+sha=${GOOARCHY_VM_IMAGE_SHA256:?Supply the expected Arch image checksum}
+if [[ $profile == ask ]]; then
+  exec "${setup[@]}" "${source_args[@]}" --path ask --path tests/ask-harness-e2e.py --path system-tools \
+    -- bash -c "$(cat "$root/tools/e2e/ask-vm")" ask-vm "$image" "$sha"
+fi
+
+# The distro installer copies .git into the guest and records git rev-parse HEAD.
+# Export a clean checkout with only the selected commit and no developer remote.
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+git init -q --template= "$tmp/source"
+git -C "$tmp/source" -c protocol.file.allow=always fetch -q --depth=1 --no-tags --no-write-fetch-head \
+  "$root" "$rev:refs/heads/journey"
+git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
+rm -rf -- "$tmp/source/.git/logs"
+tar -C "$tmp/source" -cf "$tmp/source.tar" .
+"${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/distro-vm")" \
+  distro-vm "$image" "$sha" "${GOOARCHY_VM_SSH_PORT:?Supply the allocation’s loopback SSH port}"
