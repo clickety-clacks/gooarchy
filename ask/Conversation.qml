@@ -324,9 +324,7 @@ Item {
     submitAfterExit = false
     memoryLost = false
     clipboard.running = false
-    keyboardVelocityY = 0
-    keyboardCoast.stop()
-    trackpadCoast.stop()
+    surfaceMotion.stopMotion()
     entranceTimer.stop()
     cardFade.stop()
     veilFade.stop()
@@ -527,7 +525,7 @@ Item {
   function scrollToEnd() {
     // An anchor glide owns the viewport until it lands. Streaming chunks that
     // arrive mid-glide must not snap it to the end.
-    if (anchorScroll.running || keyboardCoast.running || trackpadCoast.running) return
+    if (anchorScroll.running || surfaceMotion.coasting) return
     horizontalScroll.stop()
     verticalScroll.stop()
     // Let the border absorb ordinary growth. Only scroll once the surface has
@@ -551,9 +549,7 @@ Item {
     anchorScroll.stop()
     horizontalScroll.stop()
     verticalScroll.stop()
-    keyboardVelocityY = 0
-    keyboardCoast.stop()
-    trackpadCoast.stop()
+    surfaceMotion.stopMotion()
     surface.cancelFlick()
     Qt.callLater(function() {
       if (!root.composerPinsTail) return
@@ -612,9 +608,7 @@ Item {
       : (verticalScroll.running ? verticalScroll.to : surface.contentY)
     // Any deliberate scroll takes the viewport back from the glide.
     anchorScroll.stop()
-    keyboardVelocityY = 0
-    keyboardCoast.stop()
-    trackpadCoast.stop()
+    surfaceMotion.stopMotion()
     var nextX = Math.max(0, Math.min(maxX, baseX + dx))
     var nextY = Math.max(0, Math.min(maxY, baseY + dy))
     if (nextX !== baseX) {
@@ -635,47 +629,14 @@ Item {
     scrollBy(dx * Style.space(44), dy * Style.space(44))
   }
 
-  function scrollPage(direction) {
-    scrollBy(0, direction * Math.max(Style.space(44), surface.height * 0.85))
+  function keyboardImpulse(direction, page) {
+    return direction * (page ? root.keyboardPageImpulse : root.keyboardLineImpulse)
   }
 
-  // Keyboard motion is integrated frame by frame. A NumberAnimation cannot
-  // model repeated force impulses: restarting an eased position animation on
-  // every auto-repeat discards its time derivative, and inferring velocity
-  // from the remaining distance is invalid once the easing curve is not the
-  // constant-deceleration curve used by that inference.
-  property real keyboardVelocityY: 0
-  property double keyboardSampleTime: 0
-  function coastVertically(velocity) {
-    trackpadCoast.stop()
-    var speed = Math.min(surface.maximumFlickVelocity, Math.abs(velocity))
-    if (speed <= 40) return
-    var direction = velocity < 0 ? -1 : 1
-    var distance = speed * speed / (2 * surface.flickDeceleration)
-    var maxY = Math.max(0, surface.contentHeight - surface.height)
-    var destination = Math.max(0, Math.min(maxY,
-      surface.contentY + direction * distance))
-    if (Math.abs(destination - surface.contentY) <= 1) return
-    trackpadCoast.from = surface.contentY
-    trackpadCoast.to = destination
-    // Preserve the sampled trackpad stopping distance while stretching its
-    // presentation enough for the final loss of momentum to remain legible.
-    trackpadCoast.duration = Math.max(900, Math.min(2800,
-      Math.round(speed * 1800 / surface.flickDeceleration)))
-    trackpadCoast.start()
-  }
-
-  function stopCoastAtBoundary(flickable, animation) {
-    if (!animation.running) return
-    var minY = flickable.originY
-    var maxY = Math.max(minY, minY + flickable.contentHeight - flickable.height)
-    if (animation.to <= minY && flickable.contentY <= minY + 0.75) {
-      animation.stop()
-      flickable.contentY = minY
-    } else if (animation.to >= maxY && flickable.contentY >= maxY - 0.75) {
-      animation.stop()
-      flickable.contentY = maxY
-    }
+  function stopTranscriptAnimations() {
+    horizontalScroll.stop()
+    verticalScroll.stop()
+    anchorScroll.stop()
   }
 
   function scrollKeyImpulse(dx, dy, page) {
@@ -683,16 +644,8 @@ Item {
     // behavior if a future delegate makes it wider than the viewport.
     if (dx !== 0) scrollBy(dx * Style.space(44), 0)
     if (dy === 0) return
-    horizontalScroll.stop()
-    verticalScroll.stop()
-    anchorScroll.stop()
-    surface.cancelFlick()
-    trackpadCoast.stop()
-    var impulse = page ? root.keyboardPageImpulse : root.keyboardLineImpulse
-    keyboardVelocityY = Math.max(-surface.maximumFlickVelocity,
-      Math.min(surface.maximumFlickVelocity, keyboardVelocityY + dy * impulse))
-    keyboardSampleTime = Date.now()
-    keyboardCoast.start()
+    stopTranscriptAnimations()
+    surfaceMotion.push(keyboardImpulse(dy, page))
   }
 
   function stepFontScale(step) { fontScaleStepRequested(step) }
@@ -711,12 +664,8 @@ Item {
     anchorY = item.y
     anchorActive = true
     Qt.callLater(function() {
-      horizontalScroll.stop()
-      verticalScroll.stop()
-      anchorScroll.stop()
-      keyboardVelocityY = 0
-      keyboardCoast.stop()
-      trackpadCoast.stop()
+      stopTranscriptAnimations()
+      surfaceMotion.stopMotion()
       var maxY = Math.max(0, surface.contentHeight - surface.height)
       var target = Math.min(root.anchorY, maxY)
       if (Math.abs(target - surface.contentY) < 1) {
@@ -737,8 +686,6 @@ Item {
   property int menuIndex: -1
   property int menuShortcutFirst: -1
   property int menuShortcutLast: -1
-  property real menuKeyboardVelocityY: 0
-  property double menuKeyboardSampleTime: 0
   // The list opens under wherever the pointer happens to be resting, so a
   // bare `entered` would hand it the selection the instant it appears --
   // stealing it from the keyboard without anyone touching the mouse. Hover
@@ -767,9 +714,7 @@ Item {
   function menuMove(delta) {
     if (!root.menuOpen) return false
     root.menuMouseArmed = false
-    root.menuKeyboardVelocityY = 0
-    menuKeyboardCoast.stop()
-    menuTrackpadCoast.stop()
+    menuMotion.stopMotion()
     inlineResults.cancelFlick()
     var range = visibleMenuRange()
     var current = root.menuIndex
@@ -826,37 +771,7 @@ Item {
 
   function menuScrollKeyImpulse(direction, page) {
     if (!root.menuOpen || direction === 0) return
-    menuTrackpadCoast.stop()
-    inlineResults.cancelFlick()
-    var impulse = page ? root.keyboardPageImpulse : root.keyboardLineImpulse
-    root.menuKeyboardVelocityY = Math.max(-inlineResults.maximumFlickVelocity,
-      Math.min(inlineResults.maximumFlickVelocity,
-        root.menuKeyboardVelocityY + direction * impulse))
-    root.menuKeyboardSampleTime = Date.now()
-    menuKeyboardCoast.start()
-  }
-
-  function menuScrollBounds() {
-    var minY = inlineResults.originY
-    return { min: minY, max: Math.max(minY,
-      minY + inlineResults.contentHeight - inlineResults.height) }
-  }
-
-  function coastMenuTrackpad(velocity) {
-    menuTrackpadCoast.stop()
-    var speed = Math.min(inlineResults.maximumFlickVelocity, Math.abs(velocity))
-    if (speed <= 40) return
-    var direction = velocity < 0 ? -1 : 1
-    var distance = speed * speed / (2 * inlineResults.flickDeceleration)
-    var bounds = menuScrollBounds()
-    var destination = Math.max(bounds.min, Math.min(bounds.max,
-      inlineResults.contentY + direction * distance))
-    if (Math.abs(destination - inlineResults.contentY) <= 1) return
-    menuTrackpadCoast.from = inlineResults.contentY
-    menuTrackpadCoast.to = destination
-    menuTrackpadCoast.duration = Math.max(900, Math.min(2800,
-      Math.round(speed * 1800 / inlineResults.flickDeceleration)))
-    menuTrackpadCoast.start()
+    menuMotion.push(keyboardImpulse(direction, page))
   }
 
   function scrollActiveSurface(direction, page) {
@@ -1073,31 +988,15 @@ Item {
     ])
   }
 
-  property real fileKeyboardVelocityY: 0
-  property double fileKeyboardSampleTime: 0
-
-  function fileScrollBounds() {
-    // INVARIANT: ListView's scroll origin is not guaranteed to be zero.
-    // Every file-list physics path (wheel, keyboard, coast, and collision)
-    // must clamp through these bounds or rapid paging can overshoot into an
-    // invalid blank viewport and make subsequent navigation appear stuck.
-    var minY = fileList.originY
-    return {
-      min: minY,
-      max: Math.max(minY, minY + fileList.contentHeight - fileList.height)
-    }
-  }
-
   function visibleFileRange() {
     // INVARIANT: this means *completely* visible rows. It intentionally
     // excludes clipped rows because both off-screen arrow recovery and the
     // viewport-relative Ctrl+1…0 labels consume this range.
     if (root.fileBrowserRows.length === 0 || fileList.contentHeight <= 0)
       return { first: -1, last: -1 }
-    var bounds = fileScrollBounds()
-    var topY = Math.max(bounds.min, fileList.contentY) + 1
+    var topY = Math.max(fileMotion.minimumY, fileList.contentY) + 1
     var bottomY = Math.max(topY, Math.min(
-      bounds.min + fileList.contentHeight - 1,
+      fileMotion.minimumY + fileList.contentHeight - 1,
       fileList.contentY + fileList.height - 1))
     var first = fileList.indexAt(1, topY)
     var last = fileList.indexAt(1, bottomY)
@@ -1149,12 +1048,8 @@ Item {
     // A selection key changes mode from viewport motion to row navigation.
     // Freeze the viewport first; otherwise the coast can carry the newly
     // re-anchored row off-screen immediately after this function returns.
-    root.fileKeyboardVelocityY = 0
-    fileKeyboardCoast.stop()
-    fileTrackpadCoast.stop()
-    fileCoastTimer.stop()
-    fileTrackpadWheel.lastSampleTime = 0
-    fileTrackpadWheel.releaseVelocityY = 0
+    fileMotion.stopMotion()
+    fileMotion.clearSamples()
     fileList.cancelFlick()
     var range = visibleFileRange()
     if (range.first < 0 || range.last < 0) return
@@ -1183,30 +1078,7 @@ Item {
 
   function fileScrollKeyImpulse(direction, page) {
     if (direction === 0) return
-    fileTrackpadCoast.stop()
-    fileList.cancelFlick()
-    var impulse = page ? root.keyboardPageImpulse : root.keyboardLineImpulse
-    fileKeyboardVelocityY = Math.max(-fileList.maximumFlickVelocity,
-      Math.min(fileList.maximumFlickVelocity, fileKeyboardVelocityY + direction * impulse))
-    fileKeyboardSampleTime = Date.now()
-    fileKeyboardCoast.start()
-  }
-
-  function coastFileTrackpad(velocity) {
-    fileTrackpadCoast.stop()
-    var speed = Math.min(fileList.maximumFlickVelocity, Math.abs(velocity))
-    if (speed <= 40) return
-    var direction = velocity < 0 ? -1 : 1
-    var distance = speed * speed / (2 * fileList.flickDeceleration)
-    var bounds = fileScrollBounds()
-    var destination = Math.max(bounds.min, Math.min(bounds.max,
-      fileList.contentY + direction * distance))
-    if (Math.abs(destination - fileList.contentY) <= 1) return
-    fileTrackpadCoast.from = fileList.contentY
-    fileTrackpadCoast.to = destination
-    fileTrackpadCoast.duration = Math.max(900, Math.min(2800,
-      Math.round(speed * 1800 / fileList.flickDeceleration)))
-    fileTrackpadCoast.start()
+    fileMotion.push(keyboardImpulse(direction, page))
   }
 
   property int searchDebounceMs: 270
@@ -1914,43 +1786,21 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         maximumFlickVelocity: 6000
         flickDeceleration: 650
-        onContentYChanged: root.stopCoastAtBoundary(surface, trackpadCoast)
+        onContentYChanged: surfaceMotion.stopAtBoundary()
         onDraggingChanged: {
           if (!dragging) return
-          root.keyboardVelocityY = 0
-          keyboardCoast.stop()
-          horizontalScroll.stop()
-          verticalScroll.stop()
-          anchorScroll.stop()
-          trackpadCoast.stop()
+          surfaceMotion.stopMotion()
+          root.stopTranscriptAnimations()
         }
 
-        Timer {
-          id: keyboardCoast
-          interval: 16
-          repeat: true
-          onTriggered: {
-            var now = Date.now()
-            var elapsed = Math.max(1, Math.min(40, now - root.keyboardSampleTime)) / 1000
-            root.keyboardSampleTime = now
-            var velocity = root.keyboardVelocityY
-            var maxY = Math.max(0, surface.contentHeight - surface.height)
-            var nextY = Math.max(0, Math.min(maxY, surface.contentY + velocity * elapsed))
-            surface.contentY = nextY
-
-            if ((nextY <= 0 && velocity < 0) || (nextY >= maxY && velocity > 0)) {
-              root.keyboardVelocityY = 0
-              stop()
-              return
-            }
-
-            var loss = root.keyboardDeceleration * elapsed
-            if (Math.abs(velocity) <= loss) {
-              root.keyboardVelocityY = 0
-              stop()
-            } else {
-              root.keyboardVelocityY = velocity > 0 ? velocity - loss : velocity + loss
-            }
+        ScrollMotion {
+          id: surfaceMotion
+          viewport: surface
+          minimumY: 0
+          keyboardDeceleration: root.keyboardDeceleration
+          onPixelScrollStarted: root.stopTranscriptAnimations()
+          onWheelNotched: (x, y) => {
+            if (x !== 0 || y !== 0) root.scrollLine(-x * 3, -y * 3)
           }
         }
 
@@ -1977,88 +1827,6 @@ Item {
           duration: 320
           easing.type: Easing.OutCubic
         }
-        // A precision-scroll gesture is not a pointer drag, so handing its
-        // sampled velocity back to Flickable.flick() is unreliable after
-        // cancelFlick(): on some Qt/Wayland paths the synthetic flick is
-        // discarded with the wheel sequence that just ended. Animate the
-        // stopping distance directly instead. The cubic ease gives the coast
-        // a long, soft tail; distance derives from deceleration while the
-        // presentation duration is stretched enough to make that tail read.
-        NumberAnimation {
-          id: trackpadCoast
-          target: surface
-          property: "contentY"
-          easing.type: Easing.OutQuint
-        }
-
-        // Qt/Wayland may report a two-finger trackpad stream as either a
-        // touchpad or a mouse. Pixel deltas distinguish that stream from a
-        // click wheel, whose notches keep using the animated keyboard step.
-        WheelHandler {
-          id: trackpadWheel
-          target: null
-          blocking: true
-          acceptedButtons: Qt.NoButton
-          acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
-          property double lastSampleTime: 0
-          property real releaseVelocityY: 0
-
-          function coast() {
-            coastTimer.stop()
-            root.coastVertically(-releaseVelocityY)
-            lastSampleTime = 0
-            releaseVelocityY = 0
-          }
-
-          onWheel: function(wheel) {
-            if (wheel.pixelDelta.x === 0 && wheel.pixelDelta.y === 0) {
-              var steps = wheel.angleDelta.y / 120
-              var sideways = wheel.angleDelta.x / 120
-              if (steps !== 0 || sideways !== 0)
-                root.scrollLine(-sideways * 3, -steps * 3)
-              wheel.accepted = true
-              return
-            }
-
-            horizontalScroll.stop()
-            verticalScroll.stop()
-            anchorScroll.stop()
-            root.keyboardVelocityY = 0
-            keyboardCoast.stop()
-            trackpadCoast.stop()
-            surface.cancelFlick()
-
-            var now = Date.now()
-            var firstSample = wheel.phase === Qt.ScrollBegin || lastSampleTime === 0
-            if (firstSample) {
-              lastSampleTime = now
-              releaseVelocityY = 0
-            }
-            if (wheel.phase === Qt.ScrollEnd) {
-              coast()
-              wheel.accepted = true
-              return
-            }
-
-            var elapsed = firstSample ? 16 : Math.max(1, Math.min(80, now - lastSampleTime))
-            var dy = wheel.pixelDelta.y
-            releaseVelocityY = releaseVelocityY * 0.55 + dy * 1000 / elapsed * 0.45
-            lastSampleTime = now
-
-            var maxY = Math.max(0, surface.contentHeight - surface.height)
-            surface.contentY = Math.max(0, Math.min(maxY, surface.contentY - dy))
-            coastTimer.restart()
-            wheel.accepted = true
-          }
-
-        }
-
-        Timer {
-          id: coastTimer
-          interval: 55
-          onTriggered: trackpadWheel.coast()
-        }
-
         Column {
           id: stack
           width: surface.width
@@ -2517,113 +2285,27 @@ Item {
               flickDeceleration: 650
               reuseItems: true
               onContentYChanged: {
-                root.stopCoastAtBoundary(inlineResults, menuTrackpadCoast)
+                menuMotion.stopAtBoundary()
                 root.deferMenuShortcutRange()
               }
               onHeightChanged: root.deferMenuShortcutRange()
               onCountChanged: Qt.callLater(root.updateMenuShortcutRange)
-              onDraggingChanged: {
-                if (!dragging) return
-                root.menuKeyboardVelocityY = 0
-                menuKeyboardCoast.stop()
-                menuTrackpadCoast.stop()
-              }
+              onDraggingChanged: if (dragging) menuMotion.stopMotion()
               ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-              NumberAnimation {
-                id: menuTrackpadCoast
-                target: inlineResults
-                property: "contentY"
-                easing.type: Easing.OutQuint
-              }
-
-              WheelHandler {
-                id: menuTrackpadWheel
-                target: null
-                blocking: true
-                acceptedButtons: Qt.NoButton
-                acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
-                property double lastSampleTime: 0
-                property real releaseVelocityY: 0
-                function coast() {
-                  menuCoastTimer.stop()
-                  root.coastMenuTrackpad(-releaseVelocityY)
-                  lastSampleTime = 0
-                  releaseVelocityY = 0
+              ScrollMotion {
+                id: menuMotion
+                viewport: inlineResults
+                keyboardDeceleration: root.keyboardDeceleration
+                onWheelNotched: (x, y) => {
+                  if (y !== 0) root.menuScrollKeyImpulse(y < 0 ? 1 : -1, false)
                 }
-                onWheel: function(wheel) {
-                  if (wheel.pixelDelta.x === 0 && wheel.pixelDelta.y === 0) {
-                    var steps = wheel.angleDelta.y / 120
-                    if (steps !== 0)
-                      root.menuScrollKeyImpulse(steps < 0 ? 1 : -1, false)
-                    wheel.accepted = true
-                    return
-                  }
-                  root.menuKeyboardVelocityY = 0
-                  menuKeyboardCoast.stop()
-                  menuTrackpadCoast.stop()
-                  inlineResults.cancelFlick()
-                  var now = Date.now()
-                  var first = wheel.phase === Qt.ScrollBegin || lastSampleTime === 0
-                  if (first) { lastSampleTime = now; releaseVelocityY = 0 }
-                  if (wheel.phase === Qt.ScrollEnd) {
-                    coast(); wheel.accepted = true; return
-                  }
-                  var elapsed = first ? 16 : Math.max(1, Math.min(80,
-                    now - lastSampleTime))
-                  var dy = wheel.pixelDelta.y
-                  releaseVelocityY = releaseVelocityY * 0.55
-                    + dy * 1000 / elapsed * 0.45
-                  lastSampleTime = now
-                  var bounds = root.menuScrollBounds()
-                  inlineResults.contentY = Math.max(bounds.min,
-                    Math.min(bounds.max, inlineResults.contentY - dy))
-                  menuCoastTimer.restart()
-                  wheel.accepted = true
-                }
-              }
-
-              Timer {
-                id: menuCoastTimer
-                interval: 55
-                onTriggered: menuTrackpadWheel.coast()
               }
 
               Timer {
                 id: menuShortcutAssignment
                 interval: 500
                 onTriggered: root.updateMenuShortcutRange()
-              }
-
-              Timer {
-                id: menuKeyboardCoast
-                interval: 16
-                repeat: true
-                onTriggered: {
-                  var now = Date.now()
-                  var elapsed = Math.max(1, Math.min(40,
-                    now - root.menuKeyboardSampleTime)) / 1000
-                  root.menuKeyboardSampleTime = now
-                  var velocity = root.menuKeyboardVelocityY
-                  var minY = inlineResults.originY
-                  var maxY = Math.max(minY, minY + inlineResults.contentHeight
-                    - inlineResults.height)
-                  var nextY = Math.max(minY, Math.min(maxY,
-                    inlineResults.contentY + velocity * elapsed))
-                  inlineResults.contentY = nextY
-                  if ((nextY <= minY && velocity < 0)
-                      || (nextY >= maxY && velocity > 0)) {
-                    root.menuKeyboardVelocityY = 0
-                    stop()
-                    return
-                  }
-                  var loss = root.keyboardDeceleration * elapsed
-                  if (Math.abs(velocity) <= loss) {
-                    root.menuKeyboardVelocityY = 0
-                    stop()
-                  } else root.menuKeyboardVelocityY = velocity > 0
-                    ? velocity - loss : velocity + loss
-                }
               }
 
               delegate: Rectangle {
@@ -2943,9 +2625,7 @@ Item {
             if (text === root.fileBrowserQuery) return
             root.fileBrowserQuery = text
             root.fileBrowserIndex = 0
-            root.fileKeyboardVelocityY = 0
-            fileKeyboardCoast.stop()
-            fileTrackpadCoast.stop()
+            fileMotion.stopMotion()
           }
           Keys.onPressed: function(event) {
             if (root.handlePermissionKey(event)) { event.accepted = true; return }
@@ -3003,97 +2683,23 @@ Item {
           maximumFlickVelocity: 6000
           flickDeceleration: 650
           onContentYChanged: {
-            root.stopCoastAtBoundary(fileList, fileTrackpadCoast)
+            fileMotion.stopAtBoundary()
             root.deferFileShortcutRange()
           }
           onHeightChanged: root.deferFileShortcutRange()
           onCountChanged: Qt.callLater(root.updateFileShortcutRange)
-          onDraggingChanged: {
-            if (!dragging) return
-            root.fileKeyboardVelocityY = 0
-            fileKeyboardCoast.stop()
-            fileTrackpadCoast.stop()
-          }
+          onDraggingChanged: if (dragging) fileMotion.stopMotion()
           ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-          NumberAnimation {
-            id: fileTrackpadCoast
-            target: fileList
-            property: "contentY"
-            easing.type: Easing.OutQuint
-          }
-
-          Timer {
-            id: fileKeyboardCoast
-            interval: 16
-            repeat: true
-            onTriggered: {
-              var now = Date.now()
-              var elapsed = Math.max(1, Math.min(40, now - root.fileKeyboardSampleTime)) / 1000
-              root.fileKeyboardSampleTime = now
-              var velocity = root.fileKeyboardVelocityY
-              var bounds = root.fileScrollBounds()
-              var nextY = Math.max(bounds.min, Math.min(bounds.max,
-                fileList.contentY + velocity * elapsed))
-              fileList.contentY = nextY
-              if ((nextY <= bounds.min && velocity < 0)
-                  || (nextY >= bounds.max && velocity > 0)) {
-                root.fileKeyboardVelocityY = 0
-                stop()
-                return
-              }
-              var loss = root.keyboardDeceleration * elapsed
-              if (Math.abs(velocity) <= loss) {
-                root.fileKeyboardVelocityY = 0
-                stop()
-              } else root.fileKeyboardVelocityY = velocity > 0 ? velocity - loss : velocity + loss
+          ScrollMotion {
+            id: fileMotion
+            viewport: fileList
+            keyboardDeceleration: root.keyboardDeceleration
+            onWheelNotched: (x, y) => {
+              if (y !== 0) root.fileScrollKeyImpulse(y < 0 ? 1 : -1, false)
             }
           }
 
-          WheelHandler {
-            id: fileTrackpadWheel
-            target: null
-            blocking: true
-            acceptedButtons: Qt.NoButton
-            acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
-            property double lastSampleTime: 0
-            property real releaseVelocityY: 0
-            function coast() {
-              fileCoastTimer.stop()
-              root.coastFileTrackpad(-releaseVelocityY)
-              lastSampleTime = 0
-              releaseVelocityY = 0
-            }
-            onWheel: function(wheel) {
-              if (wheel.pixelDelta.x === 0 && wheel.pixelDelta.y === 0) {
-                var steps = wheel.angleDelta.y / 120
-                if (steps !== 0) root.fileScrollKeyImpulse(steps < 0 ? 1 : -1, false)
-                wheel.accepted = true
-                return
-              }
-              root.fileKeyboardVelocityY = 0
-              fileKeyboardCoast.stop()
-              fileTrackpadCoast.stop()
-              fileList.cancelFlick()
-              var now = Date.now()
-              var first = wheel.phase === Qt.ScrollBegin || lastSampleTime === 0
-              if (first) { lastSampleTime = now; releaseVelocityY = 0 }
-              if (wheel.phase === Qt.ScrollEnd) {
-                coast(); wheel.accepted = true; return
-              }
-              var elapsed = first ? 16 : Math.max(1, Math.min(80, now - lastSampleTime))
-              var dy = wheel.pixelDelta.y
-              releaseVelocityY = releaseVelocityY * 0.55 + dy * 1000 / elapsed * 0.45
-              lastSampleTime = now
-              var bounds = root.fileScrollBounds()
-              fileList.contentY = Math.max(bounds.min, Math.min(bounds.max,
-                fileList.contentY - dy))
-              fileCoastTimer.restart()
-              wheel.accepted = true
-            }
-          }
-
-          Timer { id: fileCoastTimer; interval: 55; onTriggered: fileTrackpadWheel.coast() }
           Timer {
             id: fileShortcutAssignment
             interval: 500
