@@ -43,8 +43,20 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git init -q --template= "$tmp/source"
-git -C "$tmp/source" -c protocol.file.allow=always fetch -q --depth=1 --update-shallow --no-tags --no-write-fetch-head \
+git -C "$tmp/source" -c protocol.file.allow=always fetch -q --update-shallow --no-tags --no-write-fetch-head \
   "$root" "$rev:refs/heads/journey"
+# Packaging builds its source bundle from the entire ancestry of this commit.
+# Complete a shallow input in scratch, without deepening the contributor's checkout.
+if [[ -s "$tmp/source/.git/shallow" ]]; then
+  mapfile -t boundaries < "$tmp/source/.git/shallow"
+  upstream=$(git -C "$root" remote get-url origin)
+  git -C "$tmp/source" fetch -q --no-tags --no-write-fetch-head --unshallow \
+    "$upstream" "${boundaries[@]}"
+fi
+if [[ $(git -C "$tmp/source" rev-parse --is-shallow-repository) != false ]]; then
+  echo 'Distro packaging needs the complete history of the selected commit.' >&2
+  exit 1
+fi
 git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
 rm -rf -- "$tmp/source/.git/logs"
 tar -C "$tmp/source" -cf "$tmp/source.tar" .

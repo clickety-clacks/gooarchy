@@ -267,10 +267,10 @@ Local edits to the generated journey and extra fixtures are preserved.
 | `tools/setup-subproject components/distro` | `sh org-e2e/run linux-vm --memory-mib 6144 --cpus 4 --seconds 10800` |
 
 Ask boots an Arch overlay and runs the private Wayfire session suite. Distro
-boots and installs from a clean Git checkout on a reserved KVM host. Both
+boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Both
 require the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
 `GOOARCHY_VM_IMAGE_SHA256` at setup. Distro also needs an available
-loopback port in `GOOARCHY_VM_SSH_PORT`. System Tools builds the CLI in a
+loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools builds the CLI in a
 disposable Linux guest and checks launcher installation and removal.
 
 For a differently named directory, pass the profile as the second argument.
