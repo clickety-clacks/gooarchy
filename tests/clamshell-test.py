@@ -20,7 +20,7 @@ gooarchy-clamshell runs), the connected connectors (GOOARCHY_DRM_PATH), and the 
 and position (an overrides.ini in the session's own config), and failing output control
 (Scottland's scottland-output, wrapped to fail while the test holds a fault file: turning an
 output on or off refused, a turn-off that applies but reports failure, an output list that fails
-or is malformed). gooarchy-clamshell is wrapped to see that
+or is malformed), and a user's BASH_ENV file for the script's runs. gooarchy-clamshell is wrapped to see that
 lid and those connectors and to record when it finished and its exit status; the script itself
 runs unchanged.
 
@@ -130,9 +130,11 @@ log.touch()
 lid_state = root / "lid-state"
 lid_state.write_text("state:      open  \n")
 drm = root / "drm"
+user_bash_env = root / "user-bash-env"  # while present, the session's BASH_ENV names it
 (bin_dir / "gooarchy-clamshell").write_text(f'''#!/bin/sh
 # Test stand-in: run Gooarchy's script unchanged, seeing the test's lid and connectors, and record
 # that it finished.
+[ -e '{user_bash_env}' ] && export BASH_ENV='{user_bash_env}'
 bwrap --dev-bind / / --tmpfs /proc/acpi --dir /proc/acpi/button/lid/LID0 \\
   --bind '{lid_state}' /proc/acpi/button/lid/LID0/state \\
   env GOOARCHY_DRM_PATH='{drm}' "{repo}/session/libexec/gooarchy-clamshell" "$@"; status=$?
@@ -418,6 +420,33 @@ try:
     ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
     check("the next run with a good list brings the panel back and drops the record",
           ok and ok2 and statuses()[-1] == "0" and not flag.exists(), (seen, flag.exists()))
+
+    # A user's BASH_ENV changes nothing: one that sets the field separator to tab and newline...
+    user_bash_env.write_text("IFS=$'\\t\\n'\n")
+    ok, _ = lid(True)
+    ok2, seen = wait(lambda: "eDP-1" not in outputs(), timeout=10)
+    check("with the user's BASH_ENV, docked lid close turns the panel off with its record",
+          ok and ok2 and statuses()[-1] == "0" and flag.exists(), (statuses()[-1:], seen, flag.exists()))
+    ok, _ = lid(False)
+    ok2, seen = wait(lambda: outputs().get("eDP-1") == PANEL, timeout=10)
+    check("with the user's BASH_ENV, lid open brings the panel back and drops the record",
+          ok and ok2 and statuses()[-1] == "0" and not flag.exists(), (seen, flag.exists()))
+    # ...and one that defines a shell function named false that succeeds.
+    user_bash_env.write_text("false() { return 0; }\n")
+    output_tool("set", "eDP-1", "--off")
+    ok, seen = wait(lambda: "eDP-1" not in outputs())
+    check("setup: the user turns the laptop display off", ok, seen)
+    ok, _ = lid(True)
+    check("with the user's BASH_ENV, docked lid close leaves the user's choice alone (no record)",
+          ok and statuses()[-1] == "0" and "eDP-1" not in outputs() and not flag.exists(),
+          (statuses()[-1:], outputs(), flag.exists()))
+    ok, _ = lid(False)
+    check("with the user's BASH_ENV, lid open keeps the display the user turned off off",
+          ok and "eDP-1" not in outputs() and not flag.exists(), (outputs(), flag.exists()))
+    user_bash_env.unlink()
+    output_tool("set", "eDP-1", "--on")
+    ok, seen = wait(lambda: outputs().get("eDP-1") == PANEL)
+    check("setup: the user turns the laptop display back on", ok, seen)
 
     # Lid events in quick succession: runs take turns, and the last lid position wins.
     def flurry(states):
