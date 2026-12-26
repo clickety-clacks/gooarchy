@@ -67,6 +67,14 @@ def check_revision_rebuilds(root, temporary, environment):
     git("checkout", "--detach", "HEAD~2")
     check_versions()
 
+    # Git branch names on Linux can contain arbitrary non-UTF-8 bytes.
+    git("switch", "-q", "-c", b"revision-\xff")
+    check_versions()
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "advance non-UTF-8 branch")
+    build("gooarchy-common")
+    check_versions()
+
 
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
