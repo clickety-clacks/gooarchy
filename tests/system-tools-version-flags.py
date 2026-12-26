@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check every Gooarchy system binary's source-version contract in isolation."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,6 +20,102 @@ TOOLS = (
     "gooarchy-source",
     "gooarchy-update",
 )
+
+
+def check_revision_rebuilds(root, temporary, environment):
+    # A private repository lets us move HEAD without touching the caller's refs.
+    repository = temporary / "repository.git"
+    checkout = temporary / "checkout"
+    subprocess.run(["git", "init", "--bare", str(repository)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repository), "fetch", "--depth=1", str(root),
+         "HEAD:refs/heads/revision-test"], check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repository), "worktree", "add", str(checkout), "revision-test"], check=True,
+    )
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+
+    def build(*packages, expect_fresh=False):
+        command = ["cargo", "build", "--locked"]
+        for package in packages:
+            command.extend(["-p", package])
+        build_env = {**environment, "GIT_CEILING_DIRECTORIES": str(checkout)}
+        if expect_fresh:
+            output = subprocess.check_output(
+                [*command, "--message-format=json"], cwd=checkout / "system-tools",
+                env=build_env, text=True,
+            )
+            for line in output.splitlines():
+                event = json.loads(line)
+                if event["reason"] == "compiler-artifact" and not event["fresh"]:
+                    raise SystemExit(f"unrelated tag triggered a rebuild of {event['target']['name']}")
+        else:
+            subprocess.run(command, cwd=checkout / "system-tools", env=build_env, check=True)
+
+    binaries = Path(environment["CARGO_TARGET_DIR"]) / "debug"
+
+    def check_versions():
+        build("gooarchy-source", "gooarchy-software")
+        commit = git("rev-parse", "HEAD")
+        source = subprocess.check_output(
+            [binaries / "gooarchy-source", "--version"], cwd=checkout, env=environment, text=True
+        )
+        if source.split()[-1:] != [commit]:
+            raise SystemExit(f"gooarchy-source --version expected {commit}, got {source!r}")
+
+        software = subprocess.check_output(
+            [binaries / "gooarchy-software", "version"], cwd=checkout, env=environment, text=True
+        )
+        if f"Gooarchy: not installed (commit {commit})" not in software.splitlines():
+            raise SystemExit(f"gooarchy-software version expected {commit}, got {software!r}")
+
+    def advance(message):
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", message)
+
+    git("pack-refs", "--all")
+    check_versions()
+    for message in ("advance packed branch", "advance loose branch"):
+        advance(message)
+        build("gooarchy-common")
+        check_versions()
+    git("checkout", "--detach", "HEAD~2")
+    check_versions()
+
+    # Git branch names on Linux can contain arbitrary non-UTF-8 bytes.
+    git("switch", "-q", "-c", b"revision-\xff")
+    check_versions()
+    advance("advance non-UTF-8 branch")
+    build("gooarchy-common")
+    check_versions()
+    # A truncated HEAD path would watch the existing sibling and miss the commit.
+    (temporary / "two").mkdir()
+    checkout = temporary / "two\nlines"
+    subprocess.run(["git", "clone", "--no-checkout", str(repository), str(checkout)], check=True)
+    git("switch", "--detach", "origin/revision-test")
+    check_versions()
+    advance("advance detached HEAD in newline path")
+    check_versions()
+
+    # Reuse the standalone clone at an ordinary path for incremental freshness.
+    checkout = checkout.rename(temporary / "ordinary")
+    for state in ("detached", "loose"):
+        if state == "loose":
+            git("switch", "-c", "ordinary-branch")
+        check_versions()
+        git("tag", f"unrelated-{state}")
+        build("gooarchy-source", "gooarchy-software", expect_fresh=True)
+        advance(f"advance ordinary {state} HEAD")
+        check_versions()
+
+    # Trimming the active ref would watch its stationary sibling.
+    git("switch", "-c", "ordinary-branch\u00a0")
+    check_versions()
+    advance("advance whitespace-suffixed branch")
+    check_versions()
 
 
 def main() -> None:
@@ -98,6 +195,9 @@ def main() -> None:
 
         if call_log.exists() and call_log.read_text(encoding="utf-8"):
             raise SystemExit("a --version command invoked a guarded external command")
+
+        environment["CARGO_TARGET_DIR"] = str(temporary_path / "revision-target")
+        check_revision_rebuilds(root, temporary_path, environment)
 
     print("all system-tool --version commands report the exact source commit")
 
