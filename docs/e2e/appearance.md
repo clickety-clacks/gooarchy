@@ -13,7 +13,8 @@ For the headless lock palette contract, run
 `python3 tests/e2e/lock-palette.py /path/to/pinned-flavorings-checkout` on an
 isolated Linux test host with bubblewrap, a current Rust toolchain and the PAM runtime
 library. The checkout must match the Flavorings commit pinned in the package
-recipe. This installs the real helper and theme catalogue only inside a mount
+recipe. Cargo uses the vendored dependencies in `system-tools/vendor` for its
+offline build; no dependency-cache priming is required. This installs the real helper and theme catalogue only inside a mount
 namespace, selects light/dark via a controlled portal response, and checks the
 production lock palette lookup and unavailable-theme fallback. Additional
 parser checks preserve skipped-line versus abandoned-palette behavior. The

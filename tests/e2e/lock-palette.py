@@ -23,6 +23,10 @@ with tempfile.TemporaryDirectory(prefix='lock-palette-') as temporary:
     scratch = Path(temporary)
     workspace = scratch / 'system-tools'
     shutil.copytree(root / 'system-tools', workspace, ignore=lambda directory, names: {'target'} if Path(directory) == root / 'system-tools' else set())
+    # The source-version build script reads Git from the workspace parent.
+    git_dir = subprocess.check_output(
+        ['git', '-C', str(root), 'rev-parse', '--absolute-git-dir'], text=True).strip()
+    (scratch / '.git').write_text(f'gitdir: {git_dir}\n')
     main = workspace / 'lock/src/main.rs'
     source = main.read_text().replace('fn main() {', 'fn lock_main() {', 1)
     # Build the production module and lookup unchanged, replacing only the entry
@@ -49,8 +53,10 @@ fn main() {
                if 'libpam.so.0 ' in line and '=>' in line)
     (native / 'libpam.so').symlink_to(pam)
     build_env = os.environ.copy()
+    build_env['PRODUCT_SOURCE_BUILD_COMMIT'] = subprocess.check_output(
+        ['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     build_env['RUSTFLAGS'] = build_env.get('RUSTFLAGS', '') + f' -L native={native}'
-    subprocess.run(['cargo', 'build', '--offline', '-q', '-p', 'gooarchy-lock'],
+    subprocess.run(['cargo', 'build', '--offline', '--target-dir', str(workspace / 'target'), '-q', '-p', 'gooarchy-lock'],
                    cwd=workspace, env=build_env, check=True)
     installed = scratch / 'installed'
     helper = installed / 'lib/gooarchy-flavorings'
