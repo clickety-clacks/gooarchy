@@ -115,7 +115,10 @@ fi
 # Exercise the installer decision across legacy, named-packager and current imports.
 expect_wayfire_status 0 0.3.4-1 "" "" 0 "" 0
 # Each of these reviewed package versions must remain upgradeable.
-for version in 0.3.4-1 0.3.5-1 0.3.6-1 0.3.7-1 0.4.1-1 0.4.2-1 0.4.3-1 0.4.4-1 0.4.14-1 0.4.15-1 0.4.16-1; do
+for version in 0.3.4-1 0.3.5-1; do
+  expect_wayfire_status 0 "$version" 'Unknown Packager' wayfire 1 0.13.0 0
+done
+for version in 0.3.6-1 0.3.7-1 0.4.1-1 0.4.2-1 0.4.3-1 0.4.4-1 0.4.14-1 0.4.15-1 0.4.16-1; do
   expect_wayfire_status 0 "$version" 'Unknown Packager' wayfire 1 0.11.0 0
 done
 expect_wayfire_status 2 0.3.6-1 Gooarchy wayfire 1 0.11.0 0

@@ -477,6 +477,24 @@ class ReleaseAPITests(unittest.TestCase):
         self.assertNotIn("synthetic-token", opener.request.full_url)
         self.assertEqual(opener.request.get_header("X-github-api-version"), release_api.API_VERSION)
 
+    def test_asset_upload_includes_user_agent_header(self) -> None:
+        path = self.assets / "gooarchy.db"
+        payload = path.read_bytes()
+        asset = release_api.Asset(path.name, path, len(payload), digest(payload))
+        url = "https://uploads.github.com/repos/clickety-clacks/gooarchy/releases/17/assets{?name,label}"
+        with patch.object(release_api.http.client, "HTTPSConnection", autospec=True) as transport:
+            connection = transport.return_value
+            response = connection.getresponse.return_value
+            response.status = 201
+            response.read.return_value = b'{"name":"gooarchy.db"}'
+            release_api.GitHubReleaseAPI("synthetic-token").upload_asset(url, 17, asset)
+
+        connection.putrequest.assert_called_once_with(
+            "POST", "/repos/clickety-clacks/gooarchy/releases/17/assets?name=gooarchy.db"
+        )
+        connection.putheader.assert_any_call("User-Agent", "Gooarchy-release-client")
+        connection.send.assert_called_once_with(payload)
+
     def test_upload_endpoint_is_pinned_to_github_and_encodes_asset_names(self) -> None:
         valid = "https://uploads.github.com/repos/clickety-clacks/gooarchy/releases/17/assets{?name,label}"
         host, target, port = release_api.GitHubReleaseAPI._upload_target(valid, 17, "package+one.pkg.tar.zst")

@@ -12,7 +12,10 @@ mkdir -p "$test_root/cache"
 # its archive appears before Gooarchy in pacman's package-name/filename output.
 pacman() {
   local mode=${1:-} argument assumed= count=0 cachedir= target= filename
+  local previous= print_format=
   for argument in "$@"; do
+    if [[ $previous == --print-format ]]; then print_format=$argument; fi
+    previous=$argument
     if [[ $assumed == pending ]]; then
       assumed=$argument
       ((count += 1))
@@ -31,6 +34,10 @@ pacman() {
   fi
   case $mode in
     -Sp)
+      [[ $print_format == '%n %f' ]] || {
+        echo "archive selection needs package name and filename from pacman" >&2
+        return 1
+      }
       if [[ $assumed == strata-bin=0 ]]; then
         printf '%s %s\n' xorg-xwayland xorg-xwayland-24.1.6-1-x86_64.pkg.tar.zst
         printf '%s %s\n' gooarchy gooarchy-1-1-any.pkg.tar.zst

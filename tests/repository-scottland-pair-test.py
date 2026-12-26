@@ -34,6 +34,18 @@ class ScottlandPairTests(unittest.TestCase):
                 manifest = protocol.load_scottland_pair_manifest(path)
                 self.assertEqual(manifest["source"]["tag"], tag)
 
+    def test_legacy_release_reports_distinct_source_and_embedded_recipes(self) -> None:
+        path = PROTOCOL_PATH.with_name("scottland-v0.3.7-input.json")
+        manifest = protocol.load_scottland_pair_manifest(path)
+        core = next(pkg for pkg in manifest["packages"] if pkg["name"] == "scottland")
+        source_hash = manifest["source"]["source_pkgbuild_sha256"]
+        embedded_hash = core["pkgbuild_sha256"]
+        self.assertNotEqual(source_hash, embedded_hash)
+        revision = protocol.scottland_source_revision(manifest, core)
+        self.assertIn(f"source-PKGBUILD-sha256:{source_hash}", revision)
+        self.assertIn(f"embedded-BUILDINFO-PKGBUILD-sha256:{embedded_hash}", revision)
+        self.assertIn("source-PKGBUILD-matches-BUILDINFO:no", revision)
+
     def test_default_manifest_binds_the_v0_4_16_release_in_upstream_checksum_order(self) -> None:
         manifest = protocol.load_scottland_pair_manifest()
         self.assertEqual(manifest["source"]["tag"], "v0.4.16-rc1")
