@@ -452,6 +452,7 @@ fn package_versions<const N: usize>(packages: [&str; N]) -> Result<[Option<Strin
     }
     // On a missing target pacman still prints installed packages. Named rows
     // are conclusive. Unmatched or duplicate rows can be virtual providers.
+    let mut unresolved_rows = N;
     if output.status.code() == Some(1) {
         let rows: Vec<_> = rows.collect();
         versions = packages.map(|package| {
@@ -459,13 +460,15 @@ fn package_versions<const N: usize>(packages: [&str; N]) -> Result<[Option<Strin
                 .find(|(name, _)| *name == package)
                 .map(|(_, version)| (*version).to_owned())
         });
-        if versions.iter().flatten().count() == rows.len() {
-            return Ok(versions);
-        }
+        unresolved_rows = rows.len() - versions.iter().flatten().count();
     }
     for (slot, package) in versions.iter_mut().zip(packages) {
+        if unresolved_rows == 0 {
+            break;
+        }
         if slot.is_none() {
             let [version] = package_versions([package])?;
+            unresolved_rows -= usize::from(version.is_some());
             *slot = version;
         }
     }
