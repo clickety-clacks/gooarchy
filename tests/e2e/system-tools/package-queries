@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run on Arch Linux. All real pacman calls are read-only.
+set -euo pipefail
+cd "$(dirname "$0")/../../../system-tools"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+target=$(realpath -m "${CARGO_TARGET_DIR:-$scratch/build}")
+cargo build --locked --target-dir "$target" -p gooarchy -p gooarchy-software
+cli="$target/debug/gooarchy"
+export LC_ALL=C
+absent=gooarchy-e2e-absent-package
+pacman -Q -- bash pacman >/dev/null
+if pacman -Q -- "$absent" >/dev/null 2>&1; then exit 1; fi
+
+expect_status() {
+    local expected=$1 actual=0
+    shift
+    "$@" >"$scratch/out" 2>"$scratch/err" || actual=$?
+    if [[ $actual != "$expected" ]]; then
+        echo "Expected $expected, got $actual from $*" >&2
+        cat "$scratch/err" >&2
+        exit 1
+    fi
+}
+
+query() {
+    # The original CLI queried each operand in order.
+    local present=0 operand
+    for operand do
+        if ! pacman -Q -- "$operand" >/dev/null 2>&1; then present=1; break; fi
+    done
+    expect_status "$present" "$cli" software pkg present "$@"
+    test ! -s "$scratch/out" && test ! -s "$scratch/err" || exit 1
+    expect_status "$((1-present))" "$cli" software pkg missing "$@"
+    test ! -s "$scratch/out" && test ! -s "$scratch/err" || exit 1
+}
+query bash pacman
+query "$absent" bash
+query bash "$absent"
+query bash bash
+query bash sh
+query local/bash pacman
+query bash --help
+mkdir "$scratch/bin"
+for verb in present missing; do
+    expect_status 2 "$cli" software pkg "$verb"
+    grep -F "pkg $verb PACKAGE..." "$scratch/err"
+    expect_status 1 env PATH="$scratch/bin" "$cli" software pkg "$verb" bash
+    grep -F 'cannot run pacman' "$scratch/err"
+done
+
+# Simulate a successful privileged install, then verify the real database.
+printf '#!/bin/sh\nexit 0\n' >"$scratch/bin/sudo"
+chmod +x "$scratch/bin/sudo"
+export PATH="$scratch/bin:$PATH"
+expect_status 0 "$cli" software pkg add bash pacman
+expect_status 1 "$cli" software pkg add bash "$absent"
+grep -F 'one or more packages did not install' "$scratch/err"
+echo 'PASS: package queries and post-install verification'
