@@ -35,12 +35,21 @@ Item {
   property string focusedBucket: ""
   property bool lastRunKeepsOpen: false
 
+  // File and math results stream independently for the same query. Reuse the
+  // app ranking until the query or the desktop entries it reads change.
+  property string appQuery: ""
+  readonly property var rankedApps: appQuery === "" ? [] : root.matchingApps(appQuery)
+
   onFocusedBucketChanged: root.refreshRows()
-  onDesktopEntriesChanged: root.refreshRows()
+  function refreshDesktopEntries() {
+    root.appQuery = ""
+    root.refreshRows()
+  }
+  onDesktopEntriesChanged: root.refreshDesktopEntries()
 
   Connections {
     target: root.desktopEntries
-    function onValuesChanged() { root.refreshRows() }
+    function onValuesChanged() { root.refreshDesktopEntries() }
   }
 
   signal actionRan(string label)
@@ -93,184 +102,120 @@ Item {
     })
   }
 
+  function pathBucket(repositories) {
+    return repositories
+      ? { key: "repos", label: "repositories", icon: "󰊢", matches: root.repoRows,
+          count: root.repoMatchCount, capped: root.repoMatchCapped }
+      : { key: "files", label: "files", icon: "󰈞", matches: root.fileRows,
+          count: root.fileMatchCount, capped: root.fileMatchCapped }
+  }
+
+  function resultRow(bucket, index, focused) {
+    var match = bucket.matches[index]
+    if (bucket.key === "apps") return match
+    var repo = bucket.key === "repos"
+    var path = String(match.path || "")
+    var row = {
+      id: (repo ? "repo:" : "file:") + (match.path || (focused ? "" : index)),
+      label: match.name || match.path || "", path: match.relativePath || match.path || "",
+      icon: bucket.icon, iconFont: "Symbols Nerd Font Mono",
+      isPath: true, isRepository: repo, absolutePath: path,
+      actionHint: repo ? "↵ terminal  ·  Ctrl+↵ reveal  ·  Shift+↵ copy path"
+        : "↵ view  ·  Ctrl+↵ reveal  ·  Alt+↵ edit  ·  Shift+↵ copy",
+      appIcon: "", appId: "", action: "", route: "", score: index, bucketKey: bucket.key
+    }
+    if (focused) {
+      row.isApp = false
+      row.isMath = false
+    }
+    return row
+  }
+
+  function summaryRow(bucket, focused) {
+    var id = bucket.key
+    if (focused && id !== "apps") id = id === "files" ? "file" : "repo"
+    var count = focused ? bucket.count : (bucket.count || bucket.matches.length)
+    return {
+      id: id + "-results", label: String(count) + (bucket.capped ? "+" : "") + " " + bucket.label,
+      path: bucket.label.charAt(0).toUpperCase() + bucket.label.slice(1),
+      icon: bucket.icon, iconFont: "Symbols Nerd Font Mono", isAggregate: true,
+      aggregateBucket: bucket.key, appIcon: "", appId: "", action: "", route: ""
+    }
+  }
+
+  function isSingleMatch(bucket) {
+    // A sole known uncapped result is actionable even while other partitions run.
+    return bucket.matches.length === 1 && (bucket.count || 1) === 1 && !bucket.capped
+  }
+
+  function focusedRows(bucket) {
+    var rows = isSingleMatch(bucket) ? [] : [summaryRow(bucket, true)]
+    for (var i = 0; i < bucket.matches.length; i++)
+      rows.push(resultRow(bucket, i, true))
+    return rows
+  }
+
   function refreshRows() {
     var text = String(root.query || "").trim()
     if (text === "") { root.rows = []; return }
-    var fileOnly = text.indexOf("@") === 0
-    var repoOnly = text.indexOf("^") === 0
+    if (root.focusedBucket !== "apps" && (text[0] === "@" || text[0] === "^")) {
+      root.rows = focusedRows(pathBucket(text[0] === "^"))
+      return
+    }
+
+    root.appQuery = text
+    var apps = root.rankedApps
+    var appBucket = apps.length
+      ? { key: "apps", label: "apps", icon: "󰀻", matches: apps, count: apps.length } : null
     if (root.focusedBucket === "apps") {
-      var focusedApps = root.matchingApps(text)
-      if (focusedApps.length === 0) { root.rows = []; return }
-      root.rows = focusedApps.length === 1 ? focusedApps : [{
-        id: "apps-results", label: focusedApps.length + " apps", path: "Apps",
-        icon: "󰀻", iconFont: "Symbols Nerd Font Mono", isAggregate: true,
-        aggregateBucket: "apps", appIcon: "", appId: "", action: "", route: ""
-      }].concat(focusedApps)
+      root.rows = apps.length > 1 ? [summaryRow(appBucket, true)].concat(apps) : apps
       return
     }
-    var bucketRows = []
-    if (fileOnly || repoOnly) {
-      var matches = repoOnly ? root.repoRows : root.fileRows
-      var focusedRows = []
-      for (var f = 0; f < matches.length; f++) {
-        var match = matches[f]
-        focusedRows.push({
-          id: (repoOnly ? "repo:" : "file:") + String(match.path || ""),
-          label: match.name || match.path || "",
-          path: match.relativePath || match.path || "",
-          icon: repoOnly ? "󰊢" : "󰈞",
-          iconFont: "Symbols Nerd Font Mono",
-          isApp: false,
-          isMath: false,
-          isPath: true,
-          isRepository: repoOnly,
-          absolutePath: String(match.path || ""),
-          actionHint: repoOnly
-            ? "↵ terminal  ·  Ctrl+↵ reveal  ·  Shift+↵ copy path"
-            : "↵ view  ·  Ctrl+↵ reveal  ·  Alt+↵ edit  ·  Shift+↵ copy",
-          appIcon: "", appId: "", action: "", route: "", score: f,
-          bucketKey: repoOnly ? "repos" : "files"
-        })
-      }
-      var focusedCount = repoOnly ? root.repoMatchCount : root.fileMatchCount
-      var focusedCapped = repoOnly ? root.repoMatchCapped : root.fileMatchCapped
-      var focusedComplete = repoOnly ? root.repoMatchComplete : root.fileMatchComplete
-      var focusedLabel = root.matchSummaryLabel(focusedCount, focusedCapped,
-        repoOnly ? "repositories" : "files")
-      var focusedAggregate = {
-        id: repoOnly ? "repo-results" : "file-results",
-        label: focusedLabel,
-        path: repoOnly ? "Repositories" : "Files",
-        icon: repoOnly ? "󰊢" : "󰈞", iconFont: "Symbols Nerd Font Mono",
-        isAggregate: true, aggregateBucket: repoOnly ? "repos" : "files",
-        appIcon: "", appId: "", action: "", route: ""
-      }
-      root.rows = root.isSingleMatch(focusedRows, focusedCount || focusedRows.length,
-        focusedCapped, focusedComplete) ? focusedRows : [focusedAggregate].concat(focusedRows)
-      return
-    }
-    var scored = []
-    var goRows = []
-    // Math remains an individual result after the bucket headers.
-    if (root.mathRow && root.mathRow.query === root.query) goRows.push({
-      id: "math:" + root.mathRequestId,
-      label: root.mathRow.expression + " = " + root.mathRow.answer,
-      path: "", icon: "", iconFont: "", isApp: false, isMath: true,
-      equation: root.mathRow.expression + " =", answer: root.mathRow.answer,
-      appIcon: "", appId: "", action: "", route: "", score: -2,
-      bucketKey: "go"
-    })
-    var appMatches = root.matchingApps(text)
-    if (root.fileRows.length > 0) bucketRows.unshift({
-      key: "files", label: "files", icon: "󰈞", rows: root.fileRows.map(function(match, index) {
-        return {
-          id: "file:" + String(match.path || index), label: match.name || match.path || "",
-          path: match.relativePath || match.path || "", icon: "󰈞", iconFont: "Symbols Nerd Font Mono",
-          isPath: true, isRepository: false, absolutePath: String(match.path || ""),
-          actionHint: "↵ view  ·  Ctrl+↵ reveal  ·  Alt+↵ edit  ·  Shift+↵ copy",
-          appIcon: "", appId: "", action: "", route: "", score: index, bucketKey: "files"
-        }
-      })
-    })
-    if (root.repoRows.length > 0) bucketRows.splice(root.fileRows.length > 0 ? 1 : 0, 0, {
-      key: "repos", label: "repositories", icon: "󰊢", rows: root.repoRows.map(function(match, index) {
-        return {
-          id: "repo:" + String(match.path || index), label: match.name || match.path || "",
-          path: match.relativePath || match.path || "", icon: "󰊢", iconFont: "Symbols Nerd Font Mono",
-          isPath: true, isRepository: true, absolutePath: String(match.path || ""),
-          actionHint: "↵ terminal  ·  Ctrl+↵ reveal  ·  Shift+↵ copy path",
-          appIcon: "", appId: "", action: "", route: "", score: index, bucketKey: "repos"
-        }
-      })
-    })
-    if (appMatches.length > 0)
-      bucketRows.unshift({ key: "apps", label: "apps", icon: "󰀻", rows: appMatches })
 
-    var appPrefix = []
-    var appPreviewCount = 0
-    var shownCount = {}
-    var promotedCount = 0
-    for (var b = 0; b < bucketRows.length; b++) {
-      var bucket = bucketRows[b]
-      var count = bucket.key === "files" ? root.fileMatchCount || bucket.rows.length
-        : (bucket.key === "repos" ? root.repoMatchCount || bucket.rows.length : bucket.rows.length)
-      var capped = bucket.key === "files" ? root.fileMatchCapped
-        : (bucket.key === "repos" && root.repoMatchCapped)
-      var complete = bucket.key === "files" ? root.fileMatchComplete
-        : (bucket.key !== "repos" || root.repoMatchComplete)
-      if (root.isSingleMatch(bucket.rows, count, capped, complete)) {
-        if (bucket.key === "apps") appPrefix.push(bucket.rows[0])
-        else scored.push(bucket.rows[0])
-        shownCount[bucket.key] = 1
-        promotedCount++
+    var buckets = appBucket ? [appBucket] : []
+    if (root.fileRows.length) buckets.push(pathBucket(false))
+    if (root.repoRows.length) buckets.push(pathBucket(true))
+    var headers = []
+    var previews = []
+    var individuals = 0
+    for (var bucket of buckets) {
+      if (isSingleMatch(bucket)) {
+        headers.push(resultRow(bucket, 0, false))
+        individuals++
         continue
       }
-      var summary = {
-        id: bucket.key + "-results", label: root.matchSummaryLabel(count, capped,
-          bucket.label),
-        path: bucket.label.charAt(0).toUpperCase() + bucket.label.slice(1),
-        icon: bucket.icon, iconFont: "Symbols Nerd Font Mono", isAggregate: true,
-        aggregateBucket: bucket.key, appIcon: "", appId: "", action: "", route: ""
-      }
-      if (bucket.key !== "apps") {
-        scored.push(summary)
-        continue
-      }
-      appPrefix.push(summary)
-      appPreviewCount = Math.min(2, bucket.rows.length)
-      for (var appIndex = 0; appIndex < appPreviewCount; appIndex++)
-        appPrefix.push(bucket.rows[appIndex])
-      shownCount.apps = appPreviewCount
-    }
-    goRows.sort(function(a, b) { return a.score - b.score || a.label.localeCompare(b.label) })
-    scored = scored.concat(goRows)
-    var shown = []
-    for (var seed = 0; seed < bucketRows.length; seed++) {
-      var seedBucket = bucketRows[seed]
-      if (shownCount[seedBucket.key]) continue
-      shownCount[seedBucket.key] = 0
-      if (seedBucket.rows.length > 0) {
-        shown.push(seedBucket.rows[0]); shownCount[seedBucket.key] = 1
-      }
-      if (seedBucket.rows.length > 1) {
-        shown.push(seedBucket.rows[1]); shownCount[seedBucket.key] = 2
+      headers.push(summaryRow(bucket, false))
+      // App previews lead the other headers. Path previews follow the math result.
+      var preview = bucket === appBucket ? headers : previews
+      for (var i = 0; i < Math.min(2, bucket.matches.length); i++) {
+        preview.push(resultRow(bucket, i, false))
+        individuals++
       }
     }
-    var wantedIndividuals = 20
-    var individualCount = promotedCount + appPreviewCount + goRows.length + shown.length
-    var cursor = 0
-    while (individualCount < wantedIndividuals) {
-      var candidates = bucketRows.filter(function(bucket) {
-        return (shownCount[bucket.key] || 0) < bucket.rows.length
+    if (root.mathRow && root.mathRow.query === root.query) {
+      headers.push({
+        id: "math:" + root.mathRequestId,
+        label: root.mathRow.expression + " = " + root.mathRow.answer,
+        path: "", icon: "", iconFont: "", isApp: false, isMath: true,
+        equation: root.mathRow.expression + " =", answer: root.mathRow.answer,
+        appIcon: "", appId: "", action: "", route: "", score: -2,
+        bucketKey: "go"
       })
-      if (candidates.length === 0) break
-      var minimum = Math.min.apply(null, candidates.map(function(bucket) { return shownCount[bucket.key] || 0 }))
-      var chosen = null
-      for (var step = 0; step < bucketRows.length; step++) {
-        var candidate = bucketRows[(cursor + step) % bucketRows.length]
-        if (candidate && (shownCount[candidate.key] || 0) === minimum
-            && (shownCount[candidate.key] || 0) < candidate.rows.length) {
-          chosen = candidate; cursor = (cursor + step + 1) % bucketRows.length; break
-        }
-      }
-      if (!chosen) break
-      shown.push(chosen.rows[shownCount[chosen.key] || 0])
-      shownCount[chosen.key] = (shownCount[chosen.key] || 0) + 1
-      individualCount++
+      individuals++
     }
-    root.rows = appPrefix.concat(scored).concat(shown)
-  }
 
-  function isSingleMatch(matches, count, capped, complete) {
-    // A known single path is safe to activate while other partitions are
-    // still running.  It must not be hidden behind a misleading aggregate;
-    // Show it directly when it is the only known row and the count is uncapped.
-    return matches.length === 1 && count === 1 && !capped
-  }
-
-  function matchSummaryLabel(count, capped, label) {
-    var suffix = capped ? "+" : ""
-    return String(Number(count) || 0) + suffix + " " + label
+    // Every bucket with more to show has contributed two rows. Take one per
+    // bucket in order on each pass, formatting only the rows the menu displays.
+    for (var index = 2; individuals < 20; index++) {
+      var before = individuals
+      for (var remaining of buckets) {
+        if (index >= remaining.matches.length) continue
+        previews.push(resultRow(remaining, index, false))
+        if (++individuals === 20) break
+      }
+      if (individuals === before) break
+    }
+    root.rows = headers.concat(previews)
   }
 
   function run(index, modifiers) {
@@ -310,15 +255,9 @@ Item {
     root.mathRequestId++
     root.fileRequestId++
     root.mathRow = null
-    root.fileRows = []
-    root.fileMatchCount = 0
-    root.fileMatchCapped = false
-    root.fileMatchComplete = true
-    root.repoRows = []
-    root.repoMatchCount = 0
-    root.repoMatchCapped = false
-    root.repoMatchComplete = true
+    root.clearPathMatches()
     root.rows = []
+    root.appQuery = ""
     if (String(root.query || "").trim() === "") {
       return
     }
@@ -340,14 +279,7 @@ Item {
   onFileModeChanged: if (root.fileMode) root.requestFiles()
   onRepoModeChanged: if (root.repoMode) root.requestFiles()
 
-  function requestFiles() {
-    var focused = root.fileMode || root.repoMode
-      || /^[@^]/.test(String(root.query || "").trim())
-    var wanted = (root.fileMode || root.repoMode) ? root.fileQueryOverride : root.query
-    wanted = String(wanted || "").replace(/^[@^]/, "").trim()
-    // Rows belong to one query generation. Clear them before advancing the id
-    // so the UI cannot briefly relabel the previous query's 100 results as
-    // matches for the text that was just typed.
+  function clearPathMatches() {
     root.fileRows = []
     root.fileMatchCount = 0
     root.fileMatchCapped = false
@@ -356,6 +288,17 @@ Item {
     root.repoMatchCount = 0
     root.repoMatchCapped = false
     root.repoMatchComplete = true
+  }
+
+  function requestFiles() {
+    var focused = root.fileMode || root.repoMode
+      || /^[@^]/.test(String(root.query || "").trim())
+    var wanted = (root.fileMode || root.repoMode) ? root.fileQueryOverride : root.query
+    wanted = String(wanted || "").replace(/^[@^]/, "").trim()
+    // Rows belong to one query generation. Clear them before advancing the id
+    // so the UI cannot briefly relabel the previous query's 100 results as
+    // matches for the text that was just typed.
+    root.clearPathMatches()
     root.fileRequestId++
     if (fileProc.running) fileProc.write(JSON.stringify({
       id: root.fileRequestId,

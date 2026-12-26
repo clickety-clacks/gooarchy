@@ -66,3 +66,7 @@ to open Ask directly. Omarchy-adapter sessions keep their own shortcut setup.
 `tests/ask-harness-e2e.py` runs Ask, Settings and first-login in a private
 headless session with stand-in `codex`, `claude` and terminal commands. Run it
 on a test machine.
+
+The clipboard journeys also require PyQt6 and wl-clipboard. A Wayland client offers
+screenshot bytes or two file URIs alongside plain text. The tests send Ctrl+V to Ask
+and compare the ordered ACP image blocks with the original files.

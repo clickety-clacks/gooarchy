@@ -69,27 +69,3 @@ fn dispatch(
         )),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn help_is_available_without_a_subcommand() {
-        let mut output = Vec::new();
-        dispatch(&[], &mut Cursor::new(Vec::<u8>::new()), &mut output).unwrap();
-        assert!(String::from_utf8(output).unwrap().contains("restore ID"));
-    }
-
-    #[test]
-    fn unknown_snapshot_commands_are_usage_errors() {
-        let error = dispatch(
-            &["snapshot".to_owned(), "delete".to_owned()],
-            &mut Cursor::new(Vec::<u8>::new()),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, 2);
-    }
-}

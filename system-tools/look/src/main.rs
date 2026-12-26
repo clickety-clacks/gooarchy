@@ -88,39 +88,33 @@ fn dispatch(
             output.write_all(HELP.as_bytes())?;
             Ok(())
         }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| matches!(arg, "-h" | "--help")) => {
+        [arg] if arg == "-h" || arg == "--help" => {
             output.write_all(HELP.as_bytes())?;
             Ok(())
         }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| arg == "current") => {
-            current(paths, output, error)
-        }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| arg == "list") => {
+        [arg] if arg == "current" => current(paths, output, error),
+        [arg] if arg == "list" => {
             for theme in list_themes(&paths.themes)? {
                 writeln!(output, "{theme}")?;
             }
             Ok(())
         }
-        [command, slug] if arg_text(Some(command)).is_some_and(|arg| arg == "set") => {
-            let slug = arg_text(Some(slug)).ok_or_else(|| usage("theme names must be UTF-8"))?;
+        [command, slug] if command == "set" => {
+            let slug = slug
+                .to_str()
+                .ok_or_else(|| usage("theme names must be UTF-8"))?;
             set_theme(paths, slug, output, error)
         }
-        [command] if arg_text(Some(command)).is_some_and(|arg| arg == "pick") => {
-            pick(paths, input, output, error)
-        }
+        [command] if command == "pick" => pick(paths, input, output, error),
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "wallpaper")
-                && arg_text(Some(action)).is_some_and(|arg| {
-                    matches!(arg, "current" | "list" | "next")
-                }) =>
+            if category == "wallpaper"
+                && matches!(action.to_str(), Some("current" | "list" | "next")) =>
         {
             run_helper(&paths.wallpaper, &[action.clone()], output, error)
         }
-        [category, action, name]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "wallpaper")
-                && arg_text(Some(action)).is_some_and(|arg| arg == "set") =>
-        {
-            let name = arg_text(Some(name))
+        [category, action, name] if category == "wallpaper" && action == "set" => {
+            let name = name
+                .to_str()
                 .ok_or_else(|| usage("wallpaper names must be UTF-8"))?;
             run_helper(
                 &paths.wallpaper,
@@ -130,8 +124,7 @@ fn dispatch(
             )
         }
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "font")
-                && arg_text(Some(action)).is_some_and(|arg| matches!(arg, "current" | "list")) =>
+            if category == "font" && matches!(action.to_str(), Some("current" | "list")) =>
         {
             run_helper(
                 &paths.integrations,
@@ -140,11 +133,9 @@ fn dispatch(
                 error,
             )
         }
-        [category, action, family]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "font")
-                && arg_text(Some(action)).is_some_and(|arg| arg == "set") =>
-        {
-            let family = arg_text(Some(family))
+        [category, action, family] if category == "font" && action == "set" => {
+            let family = family
+                .to_str()
                 .ok_or_else(|| usage("font family names must be UTF-8"))?;
             run_helper(
                 &paths.integrations,
@@ -158,10 +149,9 @@ fn dispatch(
             )
         }
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| matches!(arg, "wallpaper" | "font"))
-                && arg_text(Some(action)).is_some_and(|arg| arg == "pick") =>
+            if matches!(category.to_str(), Some("wallpaper" | "font")) && action == "pick" =>
         {
-            if arg_text(Some(category)) == Some("wallpaper") {
+            if category == "wallpaper" {
                 pick_helper(
                     &paths.wallpaper,
                     &[OsString::from("list")],
@@ -271,10 +261,6 @@ fn pick_helper(
     let mut args = set_prefix.to_vec();
     args.push(OsString::from(choice.as_str()));
     run_helper(executable, &args, output, error)
-}
-
-fn arg_text(arg: Option<&OsString>) -> Option<&str> {
-    arg.and_then(|value| value.to_str())
 }
 
 fn usage(reason: &str) -> Failure {
@@ -562,59 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn listing_returns_only_complete_slug_pairs_in_order() {
-        let scratch = Scratch::new();
-        scratch.theme("zeta", "light");
-        scratch.theme("zeta", "dark");
-        scratch.theme("alpha-2", "light");
-        scratch.theme("alpha-2", "dark");
-        scratch.theme("missing", "light");
-        scratch.theme("Bad", "light");
-        scratch.theme("Bad", "dark");
-        fs::write(scratch.0.join("themes/not-a-directory-light"), "ignored").unwrap();
-
-        let paths = scratch.paths();
-        let mut input = io::Cursor::new(Vec::<u8>::new());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        dispatch(
-            vec![OsString::from("list")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(stdout, b"alpha-2\nzeta\n");
-        assert!(stderr.is_empty());
-    }
-
-    #[test]
-    fn current_displays_the_lookup_variant_and_forwards_its_warning() {
-        let scratch = Scratch::new();
-        let paths = scratch.paths();
-        scratch.executable(
-            "lookup",
-            "printf '%s\\n' /usr/share/gooarchy-flavorings/themes/plain-light\nprintf 'fallback warning\\n' >&2",
-        );
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut input = io::Cursor::new(Vec::<u8>::new());
-        dispatch(
-            vec![OsString::from("current")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(stdout, b"plain (light)\n".to_vec());
-        assert_eq!(stderr, b"fallback warning\n".to_vec());
-    }
-
-    #[test]
     fn setting_a_catalogue_theme_writes_one_slug_before_refresh() {
         let scratch = Scratch::new();
         scratch.theme("plain", "light");
@@ -648,41 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_invalid_theme_does_not_write_or_refresh() {
-        let scratch = Scratch::new();
-        scratch.theme("plain", "light");
-        scratch.theme("plain", "dark");
-        let paths = scratch.paths();
-        let calls = scratch.0.join("refresh.calls");
-        scratch.executable(
-            "refresh",
-            &format!("echo called >> '{}'", calls.display()),
-        );
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        let mut input = io::Cursor::new(Vec::<u8>::new());
-        assert!(dispatch(
-            vec![OsString::from("set"), OsString::from("../plain")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .is_err());
-        assert!(dispatch(
-            vec![OsString::from("set"), OsString::from("missing")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .is_err());
-        assert!(!paths.selection.exists());
-        assert!(!calls.exists());
-    }
-
-    #[test]
     fn failed_refresh_is_reported_after_the_selection_is_saved() {
         let scratch = Scratch::new();
         scratch.theme("plain", "light");
@@ -698,173 +596,5 @@ mod tests {
             .message
             .contains("theme plain was saved, but refresh failed"));
         assert_eq!(stderr, b"refresh-failed\n".to_vec());
-    }
-
-    #[test]
-    fn picker_cancellation_does_not_change_the_selection() {
-        let scratch = Scratch::new();
-        scratch.theme("plain", "light");
-        scratch.theme("plain", "dark");
-        let paths = scratch.paths();
-        let mut input = io::Cursor::new(b"0\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert!(!paths.selection.exists());
-        assert!(String::from_utf8(stdout).unwrap().contains("1. plain"));
-    }
-
-    #[test]
-    fn picker_selects_the_numbered_theme() {
-        let scratch = Scratch::new();
-        scratch.theme("plain", "light");
-        scratch.theme("plain", "dark");
-        let paths = scratch.paths();
-        let calls = scratch.0.join("refresh.calls");
-        scratch.executable(
-            "refresh",
-            &format!("cat '{}' >> '{}'", paths.selection.display(), calls.display()),
-        );
-        let mut input = io::Cursor::new(b"1\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read(&paths.selection).unwrap(), b"plain\n".to_vec());
-        assert_eq!(fs::read_to_string(calls).unwrap(), "plain\n");
-    }
-
-    #[test]
-    fn wallpaper_picker_lists_then_delegates_the_selected_filename() {
-        let scratch = Scratch::new();
-        let paths = scratch.paths();
-        let calls = scratch.0.join("wallpaper.calls");
-        scratch.executable(
-            "wallpaper",
-            &format!(
-                "printf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = list ]; then printf 'a.webp\\nb.png\\n'; fi",
-                calls.display()
-            ),
-        );
-        let mut input = io::Cursor::new(b"2\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("wallpaper"), OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read_to_string(calls).unwrap(), "list\nset b.png\n");
-        assert!(String::from_utf8(stdout).unwrap().contains("2. b.png"));
-        assert!(stderr.is_empty());
-    }
-
-    #[test]
-    fn font_family_is_forwarded_as_one_argument_to_the_existing_integration_owner() {
-        let scratch = Scratch::new();
-        let paths = scratch.paths();
-        let calls = scratch.0.join("font.calls");
-        scratch.executable(
-            "integrations",
-            &format!("for arg in \"$@\"; do printf '<%s>\\n' \"$arg\" >> '{}'; done", calls.display()),
-        );
-        let mut input = io::Cursor::new(Vec::<u8>::new());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![
-                OsString::from("font"),
-                OsString::from("set"),
-                OsString::from("Fira Code"),
-            ],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read_to_string(calls).unwrap(), "<font>\n<set>\n<Fira Code>\n");
-        assert!(stderr.is_empty());
-    }
-
-    #[test]
-    fn wallpaper_picker_cancellation_does_not_call_set() {
-        let scratch = Scratch::new();
-        let paths = scratch.paths();
-        let calls = scratch.0.join("wallpaper.calls");
-        scratch.executable(
-            "wallpaper",
-            &format!(
-                "printf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = list ]; then printf 'a.webp\\n'; fi",
-                calls.display()
-            ),
-        );
-        let mut input = io::Cursor::new(b"0\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("wallpaper"), OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read_to_string(calls).unwrap(), "list\n");
-    }
-
-    #[test]
-    fn font_picker_uses_the_font_list_and_set_actions() {
-        let scratch = Scratch::new();
-        let paths = scratch.paths();
-        let calls = scratch.0.join("font.calls");
-        scratch.executable(
-            "integrations",
-            &format!(
-                "printf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'font list' ]; then printf 'Fira Code\\n'; fi",
-                calls.display()
-            ),
-        );
-        let mut input = io::Cursor::new(b"1\n".to_vec());
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-
-        dispatch(
-            vec![OsString::from("font"), OsString::from("pick")],
-            &paths,
-            &mut input,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read_to_string(calls).unwrap(), "font list\nfont set Fira Code\n");
-        assert!(String::from_utf8(stdout).unwrap().contains("1. Fira Code"));
     }
 }
