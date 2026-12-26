@@ -3,15 +3,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=PRODUCT_SOURCE_BUILD_COMMIT");
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
-    // A branch can advance without rewriting HEAD. Watch the ref storage by its
-    // relative path so checkout and branch names never enter Cargo's line protocol.
-    for storage in ["refs", "packed-refs", "reftable"] {
-        let path = Path::new("../../.git").join(storage);
-        if path.exists() {
-            println!("cargo:rerun-if-changed={}", path.display());
-        }
-    }
+    watch_revision(Path::new("../../.git"));
     let output = Command::new("git")
         .current_dir("../..")
         .args(["rev-parse", "HEAD"])
@@ -28,4 +20,31 @@ fn main() {
         "git returned an invalid Gooarchy source commit"
     );
     println!("cargo:rustc-env=GOOARCHY_COMMON_BUILD_COMMIT={commit}");
+}
+
+fn watch_revision(git: &Path) {
+    let head = git.join("HEAD");
+    println!("cargo:rerun-if-changed={}", head.display());
+    let Ok(contents) = std::fs::read(head) else {
+        // A linked checkout has a gitfile here. Cargo reruns for the missing HEAD.
+        return;
+    };
+    let Some(reference) = contents.strip_prefix(b"ref: ") else {
+        return;
+    };
+    if let Ok(name) = std::str::from_utf8(reference) {
+        let loose = git.join(name.trim_end());
+        if std::fs::read(&loose).is_ok_and(|value| !value.starts_with(b"ref: ")) {
+            println!("cargo:rerun-if-changed={}", loose.display());
+            return;
+        }
+    }
+    // Packed and indirect refs can move to loose storage. Use fixed paths
+    // here so non-UTF-8 ref names also stay out of Cargo's line protocol.
+    for storage in ["refs", "packed-refs", "reftable"] {
+        let path = git.join(storage);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
