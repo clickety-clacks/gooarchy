@@ -12,11 +12,14 @@ GOOARCHY_AGENT_BIN or ASK_NODE_MODULES to reuse a built tool or installed bridge
 dependencies. Run it on a test machine, not one in daily use.
 """
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -85,6 +88,7 @@ IpcHandler {
   function composer() {
     return all().find(function(node) { return node.placeholderText !== undefined && node.responsiveFontSize })
   }
+  function attachments(): int { return host.activeOverlay.imageAttachments.length }
   function promptFocused(): string { return String(composer()?.activeFocus ?? false) }
   function draft(): string { return composer()?.text ?? "" }
   function send(text: string): string {
@@ -168,6 +172,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     return send({ id, result: { configOptions: [] } });
   }
   if (method === "session/prompt") {
+    fs.appendFileSync(`${base}/prompts.jsonl`, JSON.stringify(params.prompt) + "\n");
     const text = params.prompt[0].text, images = params.prompt.length - 1;
     if (text === "crash") process.exit(9);
     if (fs.existsSync(`${base}/key-rejected`)) {
@@ -186,7 +191,44 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
 });
 '''
 
-WAYFIRE = "[core]\nplugins =\nxwayland = false\n"
+# A focused Wayland client owns all representations of a single clipboard offer.
+# Keep it alive while Ask reads the selection through its production wl-paste path.
+CLIPBOARD_OWNER = r'''
+import sys
+from pathlib import Path
+from PyQt6.QtCore import QMimeData, Qt
+from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtWidgets import QApplication, QWidget
+
+app = QApplication(sys.argv)
+root = Path(sys.argv[1])
+kind = sys.argv[2]
+paths = [root / "z first.png", root / "a second.jpg"]
+for path, color in zip(paths, ("#108070", "#ff8040")):
+    image = QImage(8, 8, QImage.Format.Format_RGB32)
+    image.fill(QColor(color))
+    assert image.save(str(path))
+
+class Owner(QWidget):
+    def keyPressEvent(self, event):
+        if event.key() != Qt.Key.Key_F2:
+            return
+        offer = QMimeData()
+        offer.setText("competing clipboard text")
+        if kind == "screenshot":
+            offer.setHtml("<span>competing HTML</span>")
+            offer.setData("image/png", paths[0].read_bytes())
+        else:
+            offer.setData("text/uri-list", "".join(p.as_uri() + "\r\n" for p in paths).encode())
+        app.clipboard().setMimeData(offer)
+
+window = Owner()
+window.resize(120, 80)
+window.show()
+sys.exit(app.exec())
+'''
+
+WAYFIRE = "[core]\nplugins = ipc stipc\nxwayland = false\n"
 
 
 def prepare(scratch):
@@ -310,7 +352,7 @@ class AskHarness(unittest.TestCase):
 
     def logs(self):
         return "\n".join(f"--- {name}\n{(self.base / name).read_text()[-3000:]}"
-                         for name in ("qs.log", "calls") if (self.base / name).exists())
+                         for name in ("qs.log", "calls", "clipboard.log", "wayfire.log") if (self.base / name).exists())
 
     def texts(self):
         return json.loads(self.ipc("texts"))
@@ -344,6 +386,55 @@ class AskHarness(unittest.TestCase):
     def tearDown(self):
         # Every harness command outside the status and login ones is a failure.
         self.assertFalse((self.base / "unexpected").exists(), self.logs())
+
+    def stroke(self, *keys):
+        endpoint = self.until(lambda: next(self.runtime.glob("wayfire-*.socket"), None), "Wayfire IPC")
+        for state, sequence in ((True, keys), (False, reversed(keys))):
+            for key in sequence:
+                body = json.dumps({"method": "stipc/feed_key",
+                                   "data": {"key": "KEY_" + key, "state": state}}).encode()
+                with socket.socket(socket.AF_UNIX) as peer:
+                    peer.settimeout(WAIT)
+                    peer.connect(str(endpoint))
+                    peer.sendall(struct.pack("<I", len(body)) + body)
+                    with peer.makefile("rb") as reply:
+                        size, = struct.unpack("<I", reply.read(4))
+                        self.assertNotIn("error", json.loads(reply.read(size)))
+
+    def check_clipboard_prompt(self, kind, expected):
+        self.start([sys.executable, "-c", CLIPBOARD_OWNER, self.base, kind], "clipboard.log")
+        required = {"text/plain", "image/png", "text/html"} if kind == "screenshot" else {"text/plain", "text/uri-list"}
+
+        def offered():
+            self.stroke("F2")
+            types = subprocess.run(["wl-paste", "--list-types"], env=self.env, text=True,
+                                   capture_output=True, timeout=WAIT)
+            return types.returncode == 0 and required <= set(types.stdout.splitlines())
+
+        self.until(offered, "the Wayland offer with competing text and image content")
+        self.settings_file(default={"harness": "codex"})
+        self.mark("codex-signed-in")
+        self.launch()
+        self.until(lambda: self.ipc("promptFocused") == "true", "Ask keyboard focus")
+        self.stroke("LEFTCTRL", "V")
+        self.until(lambda: self.ipc("attachments") == str(len(expected)), "the pasted image attachments")
+        self.assertEqual(self.ipc("draft"), "")
+        self.send("describe")
+        self.see("heard describe and an image")
+        prompts = [json.loads(line) for line in (self.base / "prompts.jsonl").read_text().splitlines()]
+        self.assertEqual(len(prompts), 1)
+        caption, *images = prompts[0]
+        self.assertEqual(caption, {"type": "text", "text": "describe"})
+        self.assertEqual(len(images), len(expected))
+        for block, (filename, mime) in zip(images, expected):
+            self.assertEqual((block["type"], block["mimeType"]), ("image", mime))
+            self.assertEqual(base64.b64decode(block["data"], validate=True), (self.base / filename).read_bytes())
+
+    def test_clipboard_screenshot_beats_text(self):
+        self.check_clipboard_prompt("screenshot", [("z first.png", "image/png")])
+
+    def test_clipboard_file_uris_beat_text_and_keep_order(self):
+        self.check_clipboard_prompt("files", [("z first.png", "image/png"), ("a second.jpg", "image/jpeg")])
 
     def test_signed_out_prompt_opens_sign_in_and_is_then_answered(self):
         for harness, login in (("codex", "codex login"), ("claude", "claude auth login")):
