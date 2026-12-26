@@ -39,15 +39,6 @@ function modifiedTime(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function compareMatches(a, b, request, repo = false) {
-  if (!repo) {
-    const left = modifiedTime(request.rows.get(a)) ?? -Infinity;
-    const right = modifiedTime(request.rows.get(b)) ?? -Infinity;
-    if (left !== right) return right - left;
-  }
-  return comparePaths(a, b, request.query, request.indexScores, request.scopeRoot);
-}
-
 function lexicalInside(root, candidate) {
   const base = resolve(root);
   const value = resolve(candidate);
@@ -128,11 +119,12 @@ function mountDepth(root, mountPoint) {
 
 export function planPartitions(basePath, mountInfo, { excluded = EXCLUDED_DIRS } = {}) {
   const root = resolve(basePath);
-  const parsed = typeof mountInfo === "string"
-    ? parseMountInfo(mountInfo)
-    : (mountInfo?.raw !== undefined
-      ? { ...parseMountInfo(mountInfo.raw), incomplete: Boolean(mountInfo.truncated) || parseMountInfo(mountInfo.raw).incomplete }
-      : (mountInfo || { mounts: [], incomplete: true }));
+  let parsed = mountInfo;
+  if (typeof parsed === "string") parsed = parseMountInfo(parsed);
+  else if (parsed?.raw !== undefined) {
+    parsed = parseMountInfo(parsed.raw);
+    parsed.incomplete ||= Boolean(mountInfo.truncated);
+  } else parsed ||= { mounts: [], incomplete: true };
   const candidates = [];
   for (const mount of parsed.mounts || []) {
     const mountPoint = resolve(mount.mountPoint || "");
@@ -142,25 +134,23 @@ export function planPartitions(basePath, mountInfo, { excluded = EXCLUDED_DIRS }
   }
   candidates.sort((a, b) => a.mountPoint.length - b.mountPoint.length
     || a.mountPoint.localeCompare(b.mountPoint));
-  const uniqueCandidates = []; const seenMounts = new Set();
-  for (const candidate of candidates) {
-    if (seenMounts.has(candidate.mountPoint)) continue;
-    seenMounts.add(candidate.mountPoint);
-    uniqueCandidates.push(candidate);
-  }
-  const mounted = [];
-  for (const candidate of uniqueCandidates.slice(0, 255)) {
-    mounted.push({ id: `mount:${candidate.id || candidate.mountPoint}`, kind: "mounted",
-      root: candidate.mountPoint, mountPoint: candidate.mountPoint,
-      depth: mountDepth(root, candidate.mountPoint) });
-  }
+  const seen = new Set();
+  const unique = candidates.filter(({ mountPoint }) => {
+    if (seen.has(mountPoint)) return false;
+    seen.add(mountPoint);
+    return true;
+  });
+  const mounted = unique.slice(0, 255).map(({ id, mountPoint }) => ({
+    id: `mount:${id || mountPoint}`, kind: "mounted", root: mountPoint, mountPoint,
+    depth: mountDepth(root, mountPoint),
+  }));
   // Every discovered mountpoint is pruned from every scheduled parent,
   // including mountpoints beyond the 255 scheduling ceiling. Otherwise the
   // base job could walk an omitted bind/rclone subtree while the result is
   // already marked incomplete.
-  const children = uniqueCandidates.map((candidate) => candidate.mountPoint);
+  const children = unique.map((candidate) => candidate.mountPoint);
   return {
-    root, incomplete: Boolean(parsed.incomplete || uniqueCandidates.length > 255),
+    root, incomplete: Boolean(parsed.incomplete || unique.length > 255),
     partitions: [{ id: "base", kind: "local", root, mountPoint: root, depth: 0 }, ...mounted]
       .map((partition) => ({ ...partition,
         oneFileSystem: Boolean(parsed.incomplete),
@@ -190,22 +180,56 @@ function sourceCommand(partition, query, { repo = false, repoDepth = 0,
   if (repo) {
     args.splice(1, 0, "--no-ignore");
     if (repoDepth > 0) args.push("--max-depth", String(repoDepth));
-    args.push("--exclude", ".cache", "--exclude", "node_modules");
-    for (const mount of partition.prunedMounts || []) {
-      const rel = relative(partition.root, mount);
-      if (rel && rel !== ".") args.push("--exclude", globEscape(rel));
-    }
-    args.push("^\\.git$", partition.root);
   } else {
-    args.push("--type", "f", "--ignore-case", "--exclude", ".cache", "--exclude", "node_modules",
-      "--full-path", scopedQueryPattern(scopeRoot, query));
-    for (const mount of partition.prunedMounts || []) {
-      const rel = relative(partition.root, mount);
-      if (rel && rel !== ".") args.push("--exclude", globEscape(rel));
-    }
-    args.push(partition.root);
+    args.push("--type", "f", "--ignore-case");
   }
+  for (const dir of EXCLUDED_DIRS) args.push("--exclude", dir);
+  for (const mount of partition.prunedMounts || []) {
+    const rel = relative(partition.root, mount);
+    if (rel && rel !== ".") args.push("--exclude", globEscape(rel));
+  }
+  if (repo) args.push("^\\.git$");
+  else args.push("--full-path", scopedQueryPattern(scopeRoot, query));
+  args.push(partition.root);
   return { command: "fd", args };
+}
+
+// Both fd and plocate emit NUL-separated paths. A null record denotes a byte
+// limit; each caller decides whether to drain later complete records.
+export class NulReader {
+  constructor(maxBytes, maxRecordBytes) {
+    this.remaining = maxBytes;
+    this.maxRecordBytes = maxRecordBytes;
+    this.buffer = Buffer.alloc(0);
+    this.discardUntilNul = false;
+  }
+
+  *read(chunk) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    const accepted = data.subarray(0, this.remaining);
+    this.remaining -= accepted.length;
+    this.buffer = Buffer.concat([this.buffer, accepted]);
+    while (true) {
+      const end = this.buffer.indexOf(0);
+      if (end < 0) {
+        if (this.discardUntilNul || this.buffer.length > this.maxRecordBytes) {
+          this.buffer = Buffer.alloc(0);
+          if (!this.discardUntilNul) {
+            this.discardUntilNul = true;
+            yield null;
+          }
+        }
+        break;
+      }
+      const record = this.buffer.subarray(0, end);
+      this.buffer = this.buffer.subarray(end + 1);
+      if (this.discardUntilNul) this.discardUntilNul = false;
+      else if (record.length) yield record.length > this.maxRecordBytes ? null : record.toString("utf8");
+    }
+    if (accepted.length < data.length) yield null;
+  }
+
+  get incomplete() { return this.buffer.length > 0 || this.discardUntilNul; }
 }
 
 export class StreamSource {
@@ -216,12 +240,12 @@ export class StreamSource {
     this.id = id; this.kind = kind; this.command = command; this.args = args;
     this.spawn = spawn; this.onRecord = onRecord; this.onTerminal = onTerminal; this.onStatus = onStatus;
     this.fileMetadata = fileMetadata; this.detached = detached;
-    this.timeoutMs = timeoutMs; this.maxRecordBytes = maxRecordBytes;
-    this.maxStdoutBytes = maxStdoutBytes; this.maxStderrBytes = maxStderrBytes;
+    this.timeoutMs = timeoutMs; this.reader = new NulReader(maxStdoutBytes, maxRecordBytes);
+    this.maxStderrBytes = maxStderrBytes;
     this.child = null; this.timer = null; this.killTimer = null; this.done = false; this.canceled = false; this.timedOut = false;
-    this.stopReason = ""; this.failure = null; this.discardUntilNul = false;
+    this.stopReason = ""; this.failure = null;
     this.donePromise = new Promise((resolveDone) => { this.resolveDone = resolveDone; });
-    this.bytes = 0; this.stderrBytes = 0; this.buffer = Buffer.alloc(0); this.overflow = false; this.stderr = "";
+    this.stderrBytes = 0; this.overflow = false; this.stderr = "";
   }
 
   start() {
@@ -239,8 +263,8 @@ export class StreamSource {
     };
     child.once?.("close", (code, signal) => {
       if (this.done) return;
-      const truncated = this.buffer.length > 0 || this.discardUntilNul;
-      this.buffer = Buffer.alloc(0);
+      const truncated = this.reader.incomplete;
+      this.reader.buffer = Buffer.alloc(0);
       if (this.canceled) this.finish("canceled");
       else if (this.timedOut) this.finish("timed-out", new Error("source timeout"));
       else if (this.overflow) this.finish("failed", new Error("source output capped"));
@@ -270,38 +294,16 @@ export class StreamSource {
     return this;
   }
 
+  get buffer() { return this.reader.buffer; }
+
   consume(chunk) {
     if (this.done) return;
-    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    const room = this.maxStdoutBytes - this.bytes;
-    const accepted = room > 0 ? data.subarray(0, room) : Buffer.alloc(0);
-    this.bytes += accepted.length;
-    if (accepted.length > 0) this.buffer = Buffer.concat([this.buffer, accepted]);
-    while (true) {
-      if (this.discardUntilNul) {
-        const boundary = this.buffer.indexOf(0);
-        if (boundary < 0) { this.buffer = Buffer.alloc(0); return; }
-        this.buffer = this.buffer.subarray(boundary + 1); this.discardUntilNul = false;
+    for (const record of this.reader.read(chunk)) {
+      if (record !== null) this.onRecord?.(record, this);
+      else {
+        this.overflow = true;
+        this.terminateOwned();
       }
-      const end = this.buffer.indexOf(0);
-      if (end < 0) {
-        if (this.buffer.length > this.maxRecordBytes) {
-          this.overflow = true; this.discardUntilNul = true; this.buffer = Buffer.alloc(0);
-          this.terminateOwned();
-        }
-        if (data.length > accepted.length) {
-          this.overflow = true;
-          this.terminateOwned();
-        }
-        return;
-      }
-      const record = this.buffer.subarray(0, end);
-      this.buffer = this.buffer.subarray(end + 1);
-      if (record.length === 0) continue;
-      if (record.length > this.maxRecordBytes) {
-        this.overflow = true; this.discardUntilNul = false; this.terminateOwned(); continue;
-      }
-      this.onRecord?.(record.toString("utf8"), this);
     }
   }
 
@@ -352,19 +354,21 @@ function rankTuple(path, query, indexScore = null, scopeRoot = null) {
   return [fuzzy ? 2 : 3, score, value.length];
 }
 
-function comparePaths(a, b, query, scores = null, scopeRoot = null) {
-  const left = rankTuple(a, query, scores?.get(a), scopeRoot);
-  const right = rankTuple(b, query, scores?.get(b), scopeRoot);
+function compareMatches(a, b, request, repo = false) {
+  if (!repo) {
+    const left = request.rows.get(a) ?? -Infinity;
+    const right = request.rows.get(b) ?? -Infinity;
+    if (left !== right) return right - left;
+  }
+  const left = request.ranks.get(a);
+  const right = request.ranks.get(b);
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return left[i] - right[i];
-  return String(a).localeCompare(String(b));
+  return a.localeCompare(b);
 }
 
 function usefulIndexCandidate(candidate, path, query, focused, scopeRoot = null) {
-  const text = String(scopeRoot ? relative(scopeRoot, path) : path || "").toLowerCase();
-  const terms = String(query || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const strict = terms.length > 0 && terms.every((term) => text.includes(term));
-  if (!focused) return strict;
-  if (strict) return true;
+  if (strictScopedPathMatch(path, query, scopeRoot)) return true;
+  if (!focused) return false;
   if (/[^a-z0-9\s_-]/i.test(query)) return false;
   const score = candidate?.score || {};
   const length = String(query || "").replace(/[^a-z0-9]/gi, "").length;
@@ -373,7 +377,7 @@ function usefulIndexCandidate(candidate, path, query, focused, scopeRoot = null)
 }
 
 function strictScopedPathMatch(path, query, scopeRoot) {
-  const text = String(relative(scopeRoot, path)).toLowerCase();
+  const text = String(scopeRoot ? relative(scopeRoot, path) : path || "").toLowerCase();
   const terms = String(query || "").toLowerCase().trim().split(/\s+/).filter(Boolean);
   return terms.length > 0 && terms.every((term) => text.includes(term));
 }
@@ -412,14 +416,6 @@ function readRepoDepth(settingsPath, envValue) {
   return Math.max(1, Math.min(128, Math.round(configured)));
 }
 
-function killHelper(child, signal = "SIGTERM") {
-  if (!child) return;
-  if (Number.isInteger(child.pid) && child.pid > 1) {
-    try { process.kill(-child.pid, signal); } catch {}
-  }
-  try { child.kill?.(signal); } catch {}
-}
-
 function readOwnedOutput(spawn, command, args, { maxBytes, timeoutMs = DEFAULT_HELPER_TIMEOUT_MS,
   onChild = () => {}, onDone = () => {}, onBeforeSpawn = () => true } = {}) {
   let child = null; let resolveReaped;
@@ -443,9 +439,9 @@ function readOwnedOutput(spawn, command, args, { maxBytes, timeoutMs = DEFAULT_H
     };
     const terminate = (error) => {
       settle(error);
-      killHelper(child);
+      killOwnedProcess(child);
       if (!killTimer) killTimer = setTimeout(() => {
-        if (!closed) killHelper(child, "SIGKILL");
+        if (!closed) killOwnedProcess(child, "SIGKILL");
       }, 250);
     };
     const ownership = {
@@ -534,7 +530,7 @@ export class IndexWorker {
     const next = resolve(basePath);
     if (next === this.basePath) return;
     this.basePath = next;
-    if (this.pending) { this.onUnavailable?.(this.pending.token); this.pending = null; }
+    this.unavailablePending();
     if (this.lifecycle) {
       this.restartAfterClose = false;
       this.retiring = true;
@@ -775,12 +771,11 @@ export class FileSearchCoordinator {
     this.cancelCurrent();
     const request = {
       generation, id: Number(message.id) || 0, query: String(message.query || "").trim(),
-      focused: message.focused === true, states: new Map(), rows: new Map(), repos: new Map(),
+      focused: message.focused === true, rows: new Map(), repos: new Map(),
       indexScores: new Map(), helpers: new Set(), scopeRoot: this.basePath,
       capped: false, repoCapped: false, fileIncomplete: false, repoIncomplete: false,
       planIncomplete: false, fileDone: false, repoDone: false,
       emitTimer: null, canceled: false, sources: new Map(), queued: [], active: 0,
-      activeLocal: 0, activeMounted: 0,
       indexPending: Boolean(this.index && message.focused === true),
       indexUnavailable: !this.index && message.focused === true,
       plocateToken: null,
@@ -789,9 +784,9 @@ export class FileSearchCoordinator {
     if (request.query.length < 2) {
       request.indexPending = false; request.indexUnavailable = false;
       request.fileDone = true; request.repoDone = true;
-      this.publish(request, true); return generation;
+      this.publish(request); return generation;
     }
-    this.publish(request, false); this.startRequest(request); return generation;
+    this.publish(request); this.startRequest(request); return generation;
   }
 
   async startRequest(request) {
@@ -803,7 +798,7 @@ export class FileSearchCoordinator {
         maxBytes: 16 * 1024, timeoutMs: DEFAULT_HELPER_TIMEOUT_MS,
         ...this.helperOptionsFor(request),
       }).catch(() => null);
-      const [info, locatedRoot] = await Promise.all([infoPromise, rootPromise.catch(() => null)]);
+      const [info, locatedRoot] = await Promise.all([infoPromise, rootPromise]);
       const locatedPath = parseSingleNulPath(locatedRoot);
       if (locatedPath) canonicalRoot = locatedPath;
       else canonicalComplete = false;
@@ -817,11 +812,7 @@ export class FileSearchCoordinator {
       // symlinked mounts.  This is conservative and deliberately incomplete.
       for (const partition of plan.partitions) partition.oneFileSystem = true;
     }
-    const local = plan.partitions.find((partition) => partition.kind === "local")
-      || { id: "base", kind: "local", root: this.basePath, prunedMounts: [] };
-    this.enqueueSource(request, local, false);
-    for (const partition of plan.partitions.filter((item) => item.kind === "mounted"))
-      this.enqueueSource(request, partition, false);
+    for (const partition of plan.partitions) this.enqueueSource(request, partition, false);
     for (const partition of plan.partitions) {
       if (this.repoDepth > 0 && partition.depth >= this.repoDepth) continue;
       const depth = this.repoDepth > 0 ? Math.max(1, this.repoDepth - partition.depth) : 0;
@@ -842,7 +833,7 @@ export class FileSearchCoordinator {
     const id = `${repo ? "repo" : "file"}:${partition.id}`;
     const source = { id, partition, repo, repoDepth, command: sourceCommand(partition, request.query, {
       repo, repoDepth, scopeRoot: request.scopeRoot }),
-      rows: new Set(), count: 0, status: "queued", capped: false };
+      rows: new Set(), status: "queued" };
     request.sources.set(id, source); request.queued.push(source);
   }
 
@@ -875,8 +866,8 @@ export class FileSearchCoordinator {
     if (!this.isCurrent(request)) return;
     source.status = "running"; source.laneReleased = false;
     request.active++;
-    if (source.partition.kind === "local") { request.activeLocal++; this.runningLocal++; }
-    else { request.activeMounted++; this.runningMounted++; }
+    if (source.partition.kind === "local") this.runningLocal++;
+    else this.runningMounted++;
     this.runningTotal++; this.activeSources.add(source);
     const stream = new StreamSource({ id: source.id, kind: source.repo ? "repo" : source.partition.kind,
       ...source.command, fileMetadata: !source.repo, spawn: this.spawn, timeoutMs: this.sourceTimeoutMs,
@@ -895,27 +886,21 @@ export class FileSearchCoordinator {
       record = item.path; modifiedMs = modifiedTime(item.modifiedMs);
     }
     if (!recordInsidePartition(source.partition.root, record)) return;
-    if (source.repo) {
-      const repoPath = dirname(resolve(record));
-      if (!Number.isFinite(fuzzyScore(repoPath, request.query, request.scopeRoot))) return;
-      if (source.rows.has(repoPath)) return;
-      source.count++;
-      if (source.rows.size < this.maxEvidence) source.rows.add(repoPath);
-      this.insertBounded(request.repos, repoPath, request, true);
-    } else {
-      const path = resolve(record);
-      if (!strictScopedPathMatch(path, request.query, request.scopeRoot)) return;
-      if (source.rows.has(path)) return;
-      source.count++;
-      if (source.rows.size < this.maxEvidence) source.rows.add(path);
-      this.insertBounded(request.rows, path, request, false, modifiedMs);
-    }
+    const path = source.repo ? dirname(resolve(record)) : resolve(record);
+    const matches = source.repo ? Number.isFinite(fuzzyScore(path, request.query, request.scopeRoot))
+      : strictScopedPathMatch(path, request.query, request.scopeRoot);
+    if (!matches || source.rows.has(path)) return;
+    if (source.rows.size < this.maxEvidence) source.rows.add(path);
+    this.insertBounded(source.repo ? request.repos : request.rows, path, request, source.repo, modifiedMs);
     this.schedulePublish(request, false);
   }
 
   insertBounded(map, path, request, repo, modifiedMs = null) {
     // A metadata-less observation must not erase a known timestamp.
     map.set(path, repo ? true : modifiedTime(modifiedMs) ?? modifiedTime(map.get(path)));
+    request.ranks ??= new Map();
+    if (!request.ranks.has(path))
+      request.ranks.set(path, rankTuple(path, request.query, request.indexScores.get(path), request.scopeRoot));
     if (map.size <= this.maxEvidence) return;
     // Only one entry overflows. Evict the last equal match, as a stable sort would.
     let worst;
@@ -923,6 +908,7 @@ export class FileSearchCoordinator {
       if (worst === undefined || compareMatches(key, worst, request, repo) >= 0) worst = key;
     }
     map.delete(worst);
+    if (!request.rows.has(worst) && !request.repos.has(worst)) request.ranks.delete(worst);
     if (repo) request.repoCapped = true; else request.capped = true;
   }
 
@@ -932,7 +918,7 @@ export class FileSearchCoordinator {
     source.status = terminal.status; source.error = terminal.error;
     this.releaseSourceLane(request, source);
     if (!this.isCurrent(request)) return;
-    if (source.capped || terminal.status === "capped") {
+    if (terminal.status === "capped") {
       if (source.repo) request.repoCapped = true; else request.capped = true;
     }
     if (["timed-out", "failed"].includes(terminal.status)) {
@@ -946,13 +932,8 @@ export class FileSearchCoordinator {
     source.laneReleased = true;
     this.activeSources.delete(source);
     this.runningTotal = Math.max(0, this.runningTotal - 1);
-    if (source.partition.kind === "local") {
-      this.runningLocal = Math.max(0, this.runningLocal - 1);
-      if (request === this.current) request.activeLocal = Math.max(0, request.activeLocal - 1);
-    } else {
-      this.runningMounted = Math.max(0, this.runningMounted - 1);
-      if (request === this.current) request.activeMounted = Math.max(0, request.activeMounted - 1);
-    }
+    if (source.partition.kind === "local") this.runningLocal--;
+    else this.runningMounted--;
     if (request === this.current) request.active = Math.max(0, request.active - 1);
     this.pump(this.current);
   }
@@ -978,7 +959,10 @@ export class FileSearchCoordinator {
       if (!recordInsidePartition(request.scopeRoot, path)) continue;
       if (!usefulIndexCandidate(candidate, path, request.query, request.focused, request.scopeRoot)) continue;
       const absolute = resolve(path);
-      if (candidate?.score) request.indexScores.set(absolute, candidate.score);
+      if (candidate?.score) {
+        request.indexScores.set(absolute, candidate.score);
+        request.ranks?.delete(absolute);
+      }
       this.insertBounded(request.rows, absolute, request, false, candidate?.modifiedMs);
     }
     this.schedulePublish(request, false);
@@ -1008,25 +992,20 @@ export class FileSearchCoordinator {
     if (!this.isCurrent(request)) return;
     if (terminal) {
       if (request.emitTimer) clearTimeout(request.emitTimer);
-      request.emitTimer = null; this.publish(request, true); return;
+      request.emitTimer = null; this.publish(request); return;
     }
     if (request.emitTimer) return;
     request.emitTimer = setTimeout(() => {
       request.emitTimer = null;
-      if (this.isCurrent(request)) this.publish(request, false);
+      if (this.isCurrent(request)) this.publish(request);
     }, 20);
   }
 
-  publish(request, terminal = false) {
+  publish(request) {
     if (!this.isCurrent(request)) return;
-    const fileSources = [...request.sources.values()].filter((source) => !source.repo);
-    const repoSources = [...request.sources.values()].filter((source) => source.repo);
-    const allExhausted = (sources) => sources.length > 0 && sources.every((source) => source.status === "exhausted");
     const fuzzyComplete = !request.focused || (!request.indexPending && !request.indexUnavailable);
-    const fileComplete = !request.planIncomplete && !request.fileIncomplete && fuzzyComplete && (request.fileDone
-      || (terminal && allExhausted(fileSources)));
-    const repoComplete = !request.planIncomplete && !request.repoIncomplete && (request.repoDone
-      || (terminal && allExhausted(repoSources)));
+    const fileComplete = request.fileDone && !request.planIncomplete && !request.fileIncomplete && fuzzyComplete;
+    const repoComplete = request.repoDone && !request.planIncomplete && !request.repoIncomplete;
     const rows = [...request.rows.keys()].sort((a, b) => compareMatches(a, b, request))
       .slice(0, this.maxResults).map((path) => ({ ...rowForPath(path, this.home),
         modifiedMs: modifiedTime(request.rows.get(path)) }));
@@ -1076,10 +1055,6 @@ export class FileSearchCoordinator {
       new Promise((resolvePromise) => setTimeout(resolvePromise, 1_200)),
     ]);
   }
-}
-
-function streamCancelSoon(stream, reason) {
-  setTimeout(() => stream?.cancel(reason), 0);
 }
 
 export const __test = { queryPattern, sourceCommand, lexicalInside, decodeMountField,
