@@ -15,7 +15,6 @@ Item {
   property bool steeringSupported: false
   property bool steeringPending: false
   property bool imagePromptSupported: false
-  property bool imageAttachmentsLocked: false
   property var imageAttachments: []
   // A submitted image prompt owns its text and bytes independently of the
   // editable composer. Failed originals never become the next draft implicitly.
@@ -429,14 +428,13 @@ Item {
   }
 
   function removeImageAttachment(index) {
-    if (imageAttachmentsLocked || index < 0 || index >= imageAttachments.length) return
+    if (index < 0 || index >= imageAttachments.length) return
     var next = imageAttachments.slice()
     next.splice(index, 1)
     imageAttachments = next
   }
 
   function clearImageAttachments() {
-    imageAttachmentsLocked = false
     imageAttachments = []
   }
 
@@ -474,10 +472,10 @@ Item {
 
   readonly property var imageGroups: {
     var groups = failedImageDrafts.map(function(original) {
-      return { kind: "failed", draft: original, images: original.images, locked: false }
+      return { kind: "failed", draft: original, images: original.images }
     })
     if (imageAttachments.length > 0)
-      groups.push({ kind: "draft", draft: null, images: imageAttachments, locked: false })
+      groups.push({ kind: "draft", draft: null, images: imageAttachments })
     return groups
   }
   readonly property bool hasImageAttachments: imageGroups.some(function(group) {
@@ -485,7 +483,6 @@ Item {
   })
 
   function removeGroupImage(group, index) {
-    if (group.locked) return
     if (group.kind === "draft") { removeImageAttachment(index); return }
     var next = failedImageDrafts.slice()
     for (var i = 0; i < next.length; i++) {
@@ -2275,7 +2272,6 @@ Item {
                 border.width: 1
                 border.color: Qt.rgba(root.foreground.r, root.foreground.g,
                   root.foreground.b, 0.16)
-                opacity: imageGroup.modelData.locked ? 0.58 : 1
                 clip: true
 
                 Image {
@@ -2289,7 +2285,6 @@ Item {
                 }
 
                 Rectangle {
-                  visible: !imageGroup.modelData.locked
                   width: Style.space(22)
                   height: width
                   radius: width / 2
