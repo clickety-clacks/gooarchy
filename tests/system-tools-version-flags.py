@@ -21,6 +21,53 @@ TOOLS = (
 )
 
 
+def check_revision_rebuilds(root, temporary, environment):
+    # A private repository lets us move HEAD without touching the caller's refs.
+    repository = temporary / "repository.git"
+    checkout = temporary / "checkout"
+    subprocess.run(["git", "clone", "--bare", str(root), str(repository)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repository), "worktree", "add", "-b", "revision-test",
+         str(checkout), "HEAD"], check=True,
+    )
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+
+    def build(*packages):
+        command = ["cargo", "build", "--locked"]
+        for package in packages:
+            command.extend(["-p", package])
+        subprocess.run(command, cwd=checkout / "system-tools", env=environment, check=True)
+
+    binaries = Path(environment["CARGO_TARGET_DIR"]) / "debug"
+
+    def check_versions():
+        build("gooarchy-source", "gooarchy-software")
+        commit = git("rev-parse", "HEAD")
+        source = subprocess.check_output(
+            [binaries / "gooarchy-source", "--version"], cwd=checkout, env=environment, text=True
+        )
+        if source.split()[-1:] != [commit]:
+            raise SystemExit(f"gooarchy-source --version expected {commit}, got {source!r}")
+
+        software = subprocess.check_output(
+            [binaries / "gooarchy-software", "version"], cwd=checkout, env=environment, text=True
+        )
+        if f"Gooarchy: not installed (commit {commit})" not in software.splitlines():
+            raise SystemExit(f"gooarchy-software version expected {commit}, got {software!r}")
+
+    git("pack-refs", "--all")
+    check_versions()
+    for message in ("advance packed branch", "advance loose branch"):
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-m", message)
+        build("gooarchy-common")
+        check_versions()
+    git("checkout", "--detach", "HEAD~2")
+    check_versions()
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     manifest = root / "system-tools" / "Cargo.toml"
@@ -98,6 +145,9 @@ def main() -> None:
 
         if call_log.exists() and call_log.read_text(encoding="utf-8"):
             raise SystemExit("a --version command invoked a guarded external command")
+
+        environment["CARGO_TARGET_DIR"] = str(target.parent.resolve())
+        check_revision_rebuilds(root, temporary_path, environment)
 
     print("all system-tool --version commands report the exact source commit")
 
