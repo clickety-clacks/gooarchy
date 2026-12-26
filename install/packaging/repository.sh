@@ -291,12 +291,20 @@ if ((checkout_dirty)) || [[ $checkout_commit == unknown || $checkout_commit != "
   local_gooarchy=1
 fi
 
+# These checks all describe the same pre-upgrade state. Compare exact names
+# from one query so a provider cannot stand in for the package it replaces.
+declare -A previously_installed=()
+installed_names=$(pacman -Qq 2>/dev/null) || installed_names=
+while IFS= read -r package; do
+  [[ -z $package ]] || previously_installed[$package]=1
+done <<<"$installed_names"
+
 local_scottland=$scottland_override
 replace_scottland=0
 previous_scottland_version=
 previous_scottland_ref=
 previous_scottland_ref_kind=
-if package_is_installed scottland; then
+if [[ ${previously_installed[scottland]-} ]]; then
   previous_scottland_version=$(installed_package_version scottland)
   if [[ -r $GOOARCHY_STATE/builds.tsv ]]; then
     previous_scottland_ref=$(awk -F '\t' '$1 == "scottland" { ref = ($7 != "" ? $7 : $3) } END { print ref }' "$GOOARCHY_STATE/builds.tsv")
@@ -319,7 +327,7 @@ previous_flavorings_installed=0
 previous_flavorings_repository_copy=0
 previous_flavorings_version=
 previous_gooarchy_source_commit=
-if package_is_installed gooarchy; then
+if [[ ${previously_installed[gooarchy]-} ]]; then
   previous_gooarchy_installed=1
   previous_gooarchy_version=$(installed_package_version gooarchy)
   package_was_repository_copy gooarchy && previous_gooarchy_repository_copy=1
@@ -330,7 +338,7 @@ if package_is_installed gooarchy; then
       /usr/share/gooarchy/build-info | sed -n '1p')
   fi
 fi
-if package_is_installed gooarchy-flavorings; then
+if [[ ${previously_installed[gooarchy-flavorings]-} ]]; then
   previous_flavorings_installed=1
   previous_flavorings_version=$(installed_package_version gooarchy-flavorings)
   package_was_repository_copy gooarchy-flavorings && previous_flavorings_repository_copy=1
@@ -340,12 +348,12 @@ previous_portal_repository_copy=0
 previous_portal_version=
 previous_arch_portal_installed=0
 previous_arch_portal_version=
-if package_is_installed xdg-desktop-portal-wlr-gooarchy; then
+if [[ ${previously_installed[xdg-desktop-portal-wlr-gooarchy]-} ]]; then
   previous_portal_installed=1
   previous_portal_version=$(installed_package_version xdg-desktop-portal-wlr-gooarchy)
   package_was_repository_copy xdg-desktop-portal-wlr-gooarchy && previous_portal_repository_copy=1
 fi
-if package_is_installed xdg-desktop-portal-wlr; then
+if [[ ${previously_installed[xdg-desktop-portal-wlr]-} ]]; then
   previous_arch_portal_installed=1
   previous_arch_portal_version=$(installed_package_version xdg-desktop-portal-wlr)
 fi
