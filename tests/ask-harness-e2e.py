@@ -547,7 +547,7 @@ createInterface({input: process.stdin}).on('line', line => {
         self.see("heard scrollback")
         expect(lambda s: s["max"] > 600, "a transcript taller than the card")
         top = start_at_top()
-        scroll("key", "PageDown")
+        scroll("key", "PgDown")
         expect(lambda s: s["y"] > top + 8, "PageDown to scroll the transcript")
         start_at_top()
         scroll("widen")
