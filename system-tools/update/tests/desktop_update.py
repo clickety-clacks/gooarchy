@@ -45,7 +45,7 @@ class DesktopUpdate(unittest.TestCase):
     def write(self, path, row):
         (self.root / path).write_text(row + "\n")
 
-    def local(self):
+    def configure_local_desktop(self):
         self.plan.write_text("GOOARCHY_BUILD_LOCAL_SCOTTLAND=1\n")
         self.write("state/gooarchy/builds.tsv", "scottland\tfixture/repo\t-\t-\t-\ttag\tv2")
         for name, version in (("wayfire", "1"), ("scottland", "2")):
@@ -75,7 +75,7 @@ class DesktopUpdate(unittest.TestCase):
         return proc.stdout + proc.stderr
 
     def test_unchanged_local_pair(self):
-        self.local()
+        self.configure_local_desktop()
         output = self.update()
         self.assertEqual(self.stages, [ALL, SOURCE, LOCAL, WAYFIRE, AUR + " --local-scottland", ALL])
         self.assertIn("No Wayfire or Scottland version change", output)
@@ -124,7 +124,7 @@ class DesktopUpdate(unittest.TestCase):
         self.assertNotIn("kernel changed", output)
 
     def failed_local_upgrade(self, restore, diagnosis, pair):
-        self.local()
+        self.configure_local_desktop()
         self.write("transaction/wayfire", "wayfire 6")
         output = self.update(code=1, FAIL_SYU="1", **restore)
         saved = self.root / "cache/gooarchy/update-recovery"
@@ -155,7 +155,7 @@ class DesktopUpdate(unittest.TestCase):
                                   ["wayfire 1", "scottland wrong"])
 
     def changed_local(self, **failure):
-        self.local()
+        self.configure_local_desktop()
         self.write("transaction/wayfire", "wayfire 6")
         self.write("aur-package", "gooarchy 8")
         output = self.update(code=1, **failure)
@@ -180,7 +180,7 @@ class DesktopUpdate(unittest.TestCase):
         self.changed_local(FAIL_AUR="1")
 
     def test_declined_prompt_skips_archive_preservation_and_mutation(self):
-        self.local()
+        self.configure_local_desktop()
         output = self.update(answer="")
         self.assertIn("Continue? [y/N]", output)
         self.assertIn("Update cancelled", output)
