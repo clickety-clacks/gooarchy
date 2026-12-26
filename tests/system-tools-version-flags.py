@@ -41,7 +41,8 @@ def check_revision_rebuilds(root, temporary, environment):
         command = ["cargo", "build", "--locked"]
         for package in packages:
             command.extend(["-p", package])
-        subprocess.run(command, cwd=checkout / "system-tools", env=environment, check=True)
+        build_env = {**environment, "GIT_CEILING_DIRECTORIES": str(checkout)}
+        subprocess.run(command, cwd=checkout / "system-tools", env=build_env, check=True)
 
     binaries = Path(environment["CARGO_TARGET_DIR"]) / "debug"
 
