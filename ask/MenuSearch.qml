@@ -35,12 +35,21 @@ Item {
   property string focusedBucket: ""
   property bool lastRunKeepsOpen: false
 
+  // File and math results stream independently for the same query. Reuse the
+  // app ranking until the query or the desktop entries it reads change.
+  property string appQuery: ""
+  readonly property var rankedApps: appQuery === "" ? [] : root.matchingApps(appQuery)
+
   onFocusedBucketChanged: root.refreshRows()
-  onDesktopEntriesChanged: root.refreshRows()
+  function refreshDesktopEntries() {
+    root.appQuery = ""
+    root.refreshRows()
+  }
+  onDesktopEntriesChanged: root.refreshDesktopEntries()
 
   Connections {
     target: root.desktopEntries
-    function onValuesChanged() { root.refreshRows() }
+    function onValuesChanged() { root.refreshDesktopEntries() }
   }
 
   signal actionRan(string label)
@@ -154,19 +163,22 @@ Item {
       return
     }
 
-    var apps = root.matchingApps(text)
-    var appBucket = { key: "apps", label: "apps", icon: "󰀻", matches: apps, count: apps.length }
+    root.appQuery = text
+    var apps = root.rankedApps
+    var appBucket = apps.length
+      ? { key: "apps", label: "apps", icon: "󰀻", matches: apps, count: apps.length } : null
     if (root.focusedBucket === "apps") {
       root.rows = apps.length > 1 ? [summaryRow(appBucket, true)].concat(apps) : apps
       return
     }
 
-    var buckets = [appBucket, pathBucket(false), pathBucket(true)]
+    var buckets = appBucket ? [appBucket] : []
+    if (root.fileRows.length) buckets.push(pathBucket(false))
+    if (root.repoRows.length) buckets.push(pathBucket(true))
     var headers = []
     var previews = []
     var individuals = 0
     for (var bucket of buckets) {
-      if (!bucket.matches.length) continue
       if (isSingleMatch(bucket)) {
         headers.push(resultRow(bucket, 0, false))
         individuals++
@@ -245,6 +257,7 @@ Item {
     root.mathRow = null
     root.clearPathMatches()
     root.rows = []
+    root.appQuery = ""
     if (String(root.query || "").trim() === "") {
       return
     }
