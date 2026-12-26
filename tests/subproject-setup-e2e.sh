@@ -27,6 +27,16 @@ if [[ -n ${GOOARCHY_REVISION:-} ]] || git cat-file -e HEAD:tests/e2e/distro/run 
         test -s "$harness/journey.sh"
     done
     test -s system-tools/org-e2e/native-input.tar
+    # The System Tools build script reads the source commit from Git.
+    mkdir "$tmp/system-tools"
+    tar -xOf system-tools/org-e2e/native-input.tar source.tar | tar -xf - -C "$tmp/system-tools"
+    if [[ ! -d "$tmp/system-tools/.git" ]]; then
+        echo 'Generated System Tools source is missing its Git repository.' >&2
+        exit 1
+    fi
+    test "$(git -C "$tmp/system-tools/system-tools" rev-parse --verify HEAD)" = "$source_commit"
+    git -C "$tmp/system-tools" fsck --full
+    echo "Staged System Tools source resolved $source_commit."
     test -z "$(git status --porcelain --untracked-files=all)"
     echo "Checkout setup prepared all three roots without VM settings and kept Git clean."
 
