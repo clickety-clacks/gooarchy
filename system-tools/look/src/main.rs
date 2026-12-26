@@ -88,39 +88,33 @@ fn dispatch(
             output.write_all(HELP.as_bytes())?;
             Ok(())
         }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| matches!(arg, "-h" | "--help")) => {
+        [arg] if arg == "-h" || arg == "--help" => {
             output.write_all(HELP.as_bytes())?;
             Ok(())
         }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| arg == "current") => {
-            current(paths, output, error)
-        }
-        [arg] if arg_text(Some(arg)).is_some_and(|arg| arg == "list") => {
+        [arg] if arg == "current" => current(paths, output, error),
+        [arg] if arg == "list" => {
             for theme in list_themes(&paths.themes)? {
                 writeln!(output, "{theme}")?;
             }
             Ok(())
         }
-        [command, slug] if arg_text(Some(command)).is_some_and(|arg| arg == "set") => {
-            let slug = arg_text(Some(slug)).ok_or_else(|| usage("theme names must be UTF-8"))?;
+        [command, slug] if command == "set" => {
+            let slug = slug
+                .to_str()
+                .ok_or_else(|| usage("theme names must be UTF-8"))?;
             set_theme(paths, slug, output, error)
         }
-        [command] if arg_text(Some(command)).is_some_and(|arg| arg == "pick") => {
-            pick(paths, input, output, error)
-        }
+        [command] if command == "pick" => pick(paths, input, output, error),
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "wallpaper")
-                && arg_text(Some(action)).is_some_and(|arg| {
-                    matches!(arg, "current" | "list" | "next")
-                }) =>
+            if category == "wallpaper"
+                && matches!(action.to_str(), Some("current" | "list" | "next")) =>
         {
             run_helper(&paths.wallpaper, &[action.clone()], output, error)
         }
-        [category, action, name]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "wallpaper")
-                && arg_text(Some(action)).is_some_and(|arg| arg == "set") =>
-        {
-            let name = arg_text(Some(name))
+        [category, action, name] if category == "wallpaper" && action == "set" => {
+            let name = name
+                .to_str()
                 .ok_or_else(|| usage("wallpaper names must be UTF-8"))?;
             run_helper(
                 &paths.wallpaper,
@@ -130,8 +124,7 @@ fn dispatch(
             )
         }
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "font")
-                && arg_text(Some(action)).is_some_and(|arg| matches!(arg, "current" | "list")) =>
+            if category == "font" && matches!(action.to_str(), Some("current" | "list")) =>
         {
             run_helper(
                 &paths.integrations,
@@ -140,11 +133,9 @@ fn dispatch(
                 error,
             )
         }
-        [category, action, family]
-            if arg_text(Some(category)).is_some_and(|arg| arg == "font")
-                && arg_text(Some(action)).is_some_and(|arg| arg == "set") =>
-        {
-            let family = arg_text(Some(family))
+        [category, action, family] if category == "font" && action == "set" => {
+            let family = family
+                .to_str()
                 .ok_or_else(|| usage("font family names must be UTF-8"))?;
             run_helper(
                 &paths.integrations,
@@ -158,10 +149,9 @@ fn dispatch(
             )
         }
         [category, action]
-            if arg_text(Some(category)).is_some_and(|arg| matches!(arg, "wallpaper" | "font"))
-                && arg_text(Some(action)).is_some_and(|arg| arg == "pick") =>
+            if matches!(category.to_str(), Some("wallpaper" | "font")) && action == "pick" =>
         {
-            if arg_text(Some(category)) == Some("wallpaper") {
+            if category == "wallpaper" {
                 pick_helper(
                     &paths.wallpaper,
                     &[OsString::from("list")],
@@ -271,10 +261,6 @@ fn pick_helper(
     let mut args = set_prefix.to_vec();
     args.push(OsString::from(choice.as_str()));
     run_helper(executable, &args, output, error)
-}
-
-fn arg_text(arg: Option<&OsString>) -> Option<&str> {
-    arg.and_then(|value| value.to_str())
 }
 
 fn usage(reason: &str) -> Failure {
