@@ -1368,6 +1368,8 @@ preinstall() {
   package_manifest >"$test_root/packages-after-nvidia-utils.txt"
   pacman -Q nvidia-utils >"$test_root/nvidia-utils-version-before-full-install.txt"
   fixture_event READY 'R13 package-state fixture' 'package and unit state snapshots captured around the nvidia-utils transaction'
+
+  test_package_hook_image_directory
 }
 
 postinstall() {
@@ -1427,8 +1429,6 @@ postinstall() {
     test_r15a_arch_upgrade_hook
     test_r15_interrupted_after_commit
   fi
-
-  test_package_hook_image_directory
 
   printf '\nNVIDIA VM matrix: %s/%s checks passed\n' "$((checks - failures))" "$checks"
   printf 'Results: %s/results.tsv\n' "$test_root"
@@ -2572,21 +2572,25 @@ focused_prepare() {
 }
 
 test_package_hook_image_directory() {
-  local fixture='C6 package-hook directory fixture' preset output image work ok=0
+  local fixture='C6 package-hook directory fixture' preset output image='' work ok=0
   local hook=/usr/share/libalpm/hooks/zz-gooarchy-image-directory-$test_stamp.hook
   local -a images=()
   for preset in /etc/mkinitcpio.d/*.preset; do
     preset_images "$preset" || return 75
     for output in "${NV_TEST_IMAGES[@]}"; do
-      sudo test -f "$output" && images+=("$output")
+      if sudo test -f "$output"; then
+        images+=("$output")
+        if [[ -z $image ]] && ! sudo test -L "$output"; then
+          image=$output
+        fi
+      fi
     done
   done
-  mapfile -t images < <(printf '%s\n' "${images[@]}" | awk 'NF && !seen[$0]++')
-  if ((${#images[@]} < 2)) || [[ -e $hook || -L $hook ]]; then
-    fixture_refuse "$fixture" 'requires at least two existing images and an unused hook path'
+  mapfile -t images < <(printf '%s\n' "$image" "${images[@]}" | awk 'NF && !seen[$0]++')
+  if ((${#images[@]} < 2)) || [[ -z $image || -e $hook || -L $hook ]]; then
+    fixture_refuse "$fixture" 'requires a regular non-symlink image, a sibling image, and an unused hook path'
     return 75
   fi
-  image=${images[0]}
   work=$(mktemp -d "$test_root/c6-work.XXXXXXXX")
   sudo cp -a -- "$image" "$work/original"
   sudo sha256sum -- "${images[@]}" >"$test_root/c6-images-before.sha256"
@@ -2648,11 +2652,13 @@ EOF
   record 'C6 reports a directory collision during image rollback and preserves the backup' "$ok" \
     "status $last_status; directory intact=$directory_ok; backup matches=$backup_ok; other images restored=$siblings_ok"
 
-  if [[ -n $identity && -d $image && ! -L $image && $(stat -c '%d:%i' -- "$image") == "$identity" ]]; then
-    sudo rm -r -- "$image"
-    sudo mv -T -- "$work/original" "$image"
+  if [[ -z $identity || ! -d $image || -L $image || $(stat -c '%d:%i' -- "$image") != "$identity" ]] ||
+     ! sudo rm -- "$work/directory-id" ||
+     ! sudo rmdir -- "$image" ||
+     ! sudo mv -T -- "$work/original" "$image"; then
+    fixture_event CLEANUP-FAIL "$fixture" "could not clean up the collision and restore the image; saved original remains at $work/original"
+    return 1
   fi
-  sudo rm -f -- "$work/original" "$work/directory-id"
   rm -- "$work/hook" "$work/backups-before" "$work/backups-after"
   rmdir -- "$work"
   fixture_event CLEANUP-OK "$fixture" 'test hook and collision fixture removed'
