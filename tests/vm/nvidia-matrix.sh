@@ -3597,7 +3597,7 @@ focused_case() {
       test_mixed_preset_selected_entry_regeneration
       ;;
     image-directory)
-      focused_baseline_ready || return $?
+      verify_repository_driver_pair || return $?
       test_package_hook_image_directory
       ;;
     *)
