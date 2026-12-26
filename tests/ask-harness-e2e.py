@@ -21,6 +21,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import socket
@@ -625,8 +626,24 @@ createInterface({input: process.stdin}).on('line', line => {
 
     def launch(self, page="shell.qml"):
         self.page = self.app / page
-        self.process = self.start(["qs", "-p", self.page], "qs.log")
+        if page == "shell.qml":
+            # Install the desktop entry's command against this test's QML tree.
+            launcher = (SOURCE / "ask/gooarchy-ask").read_text()
+            prefix = "app=/usr/share/gooarchy/ask\n"
+            self.assertEqual(launcher.count(prefix), 1)
+            self.script("gooarchy-ask", launcher.replace(prefix, f"app={shlex.quote(str(self.app))}\n"))
+            self.addCleanup(self.stop_launcher)
+            with open(self.base / "qs.log", "wb") as log:
+                result = subprocess.run(["gooarchy-ask"], env=self.env, stdout=log,
+                                        stderr=subprocess.STDOUT, timeout=WAIT)
+            self.assertEqual(result.returncode, 0, self.logs())
+        else:
+            self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
+
+    def stop_launcher(self):
+        # The production launcher daemonizes. Target only this private instance.
+        subprocess.run(["qs", "-p", self.app, "kill"], env=self.env, capture_output=True, timeout=WAIT)
 
     def ipc(self, *args, check=True, target="e2e"):
         result = subprocess.run(["qs", "-p", self.page, "ipc", "call", target, *args],

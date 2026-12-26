@@ -64,8 +64,18 @@ to open Ask directly. Omarchy-adapter sessions keep their own shortcut setup.
 ## Testing
 
 `tests/ask-harness-e2e.py` runs Ask, Settings and first-login in a private
-headless session with stand-in `codex`, `claude` and terminal commands. Run it
-on a test machine.
+headless Wayfire session. On an isolated test machine with Wayfire, Quickshell,
+Python, Cargo, Node.js, npm and flock installed, run the suite from the repository root:
+
+```sh
+tests/ask-harness-e2e.py -v
+```
+
+The suite builds the settings command and installs the locked bridge dependencies
+in scratch storage. Prompt journeys run the desktop entry’s `gooarchy-ask` command
+with its QML installation path pointed at that test’s copy. The bridge talks to
+stand-in ACP adapters, harness CLIs and a terminal so the test can verify a reply
+without signing in. First-login journeys open the setup window separately.
 
 The clipboard journeys also require PyQt6 and wl-clipboard. A Wayland client offers
 screenshot bytes or two file URIs alongside plain text. The tests send Ctrl+V to Ask
