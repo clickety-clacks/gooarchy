@@ -31,676 +31,157 @@ FLAVORINGS_REPOSITORY = "clickety-clacks/gooarchy-flavorings"
 SCOTTLAND_REPOSITORY = "clickety-clacks/scottland"
 SCOTTLAND_PACKAGE_NAMES = {"scottland", "scottland-sunlight", "scottland-omarchy"}
 PACKAGE_ORIGINS = {"source-build", "prebuilt-input", "upstream-release", "retained-release"}
-SCOTTLAND_PAIR_MANIFESTS = {
-    "v0.3.4": "scottland-v0.3.4-input.json",
-    "v0.3.5": "scottland-v0.3.5-input.json",
-    "v0.3.6": "scottland-v0.3.6-input.json",
-    "v0.3.7": "scottland-v0.3.7-input.json",
-    "v0.4.1-rc1": "scottland-v0.4.1-rc1-input.json",
-    "v0.4.2-rc1": "scottland-v0.4.2-rc1-input.json",
-    "v0.4.3-rc1": "scottland-v0.4.3-rc1-input.json",
-    "v0.4.4-rc1": "scottland-v0.4.4-rc1-input.json",
-    "v0.4.13-rc2": "scottland-v0.4.13-rc2-input.json",
-    "v0.4.14-rc1": "scottland-v0.4.14-rc1-input.json",
-    "v0.4.15-rc1": "scottland-v0.4.15-rc1-input.json",
-    "v0.4.16-rc1": "scottland-v0.4.16-rc1-input.json",
-}
 DEFAULT_SCOTTLAND_PAIR_TAG = "v0.4.16-rc1"
-SCOTTLAND_PAIR_PINS = {
+# Independent pins for the reviewed upstream releases. Package order follows
+# SHA256SUMS where upstream published an ordered asset list.
+SCOTTLAND_RELEASES = {
     "v0.3.4": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.3.4",
-            "commit": "bbf09cbd6b9cb80adc9d7fa0a7cf88f6c8641f25",
-            "tree": "33f1fe1bde2e647606134661db377a291829677f",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.3.4",
-            "source_pkgbuild_sha256": "aabf2369223c39f8a1f0e90deece23c72eb01612e0c16bd85d01ecdae6ef2f39",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "969be4b5d480e9a762f9434d41dfb50e3b73f80deb50b37f4eb66b2031598e24",
-        },
+        "commit": "bbf09cbd6b9cb80adc9d7fa0a7cf88f6c8641f25",
+        "tree": "33f1fe1bde2e647606134661db377a291829677f",
+        "source_pkgbuild_sha256": "aabf2369223c39f8a1f0e90deece23c72eb01612e0c16bd85d01ecdae6ef2f39",
+        "checksums_sha256": "969be4b5d480e9a762f9434d41dfb50e3b73f80deb50b37f4eb66b2031598e24",
+        "version": "0.3.4-1",
+        "pkgbuild_sha256": "5c7258994a4c8c780573b29c3659c54061809e80fc1c4345bcb6b68f8195fa14",
+        "has_release_assets": False,
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.3.4-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.3.4-1-x86_64.pkg.tar.zst",
-                "sha256": "e6a1bf08b324ba01a38bbbdb633156827ec7cd6144c0b1dcb120d6b7fc902986",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "5c7258994a4c8c780573b29c3659c54061809e80fc1c4345bcb6b68f8195fa14",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.3.4-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.3.4-1-any.pkg.tar.zst",
-                "sha256": "c25611cd270bbf7dcfb5012a89223029f790e9a645c7bd6794b167dd2bd8f832",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "5c7258994a4c8c780573b29c3659c54061809e80fc1c4345bcb6b68f8195fa14",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.3.4-1",
-            },
+            "scottland": "e6a1bf08b324ba01a38bbbdb633156827ec7cd6144c0b1dcb120d6b7fc902986",
+            "scottland-omarchy": "c25611cd270bbf7dcfb5012a89223029f790e9a645c7bd6794b167dd2bd8f832",
         },
     },
     "v0.3.5": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.3.5",
-            "commit": "d3e61d54d4318019678cd57c19b87d5778faab65",
-            "tree": "c433206aaf1da31a8b2d671600ecefe3a66c375e",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.3.5",
-            "source_pkgbuild_sha256": "aabf2369223c39f8a1f0e90deece23c72eb01612e0c16bd85d01ecdae6ef2f39",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "1d09803529cf535571030f8e031c05456a7b5c98819e3874f1d2cad235e1cc66",
-        },
+        "commit": "d3e61d54d4318019678cd57c19b87d5778faab65",
+        "tree": "c433206aaf1da31a8b2d671600ecefe3a66c375e",
+        "source_pkgbuild_sha256": "aabf2369223c39f8a1f0e90deece23c72eb01612e0c16bd85d01ecdae6ef2f39",
+        "checksums_sha256": "1d09803529cf535571030f8e031c05456a7b5c98819e3874f1d2cad235e1cc66",
+        "version": "0.3.5-1",
+        "pkgbuild_sha256": "9a8c586e509e142bf222b89e6eb8ab300fd7bc0343bc262a7d089b1ad07e4fb6",
+        "has_release_assets": False,
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.3.5-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.3.5-1-x86_64.pkg.tar.zst",
-                "sha256": "5f99a6b3739210591c8fa8c0118506866bf918ea8637c0c17cd8d1844441444c",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "9a8c586e509e142bf222b89e6eb8ab300fd7bc0343bc262a7d089b1ad07e4fb6",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.3.5-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.3.5-1-any.pkg.tar.zst",
-                "sha256": "19ddd59083b0654284e85a7ce23f3862ff94fcec7fc2533dd811b7dff10062bc",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "9a8c586e509e142bf222b89e6eb8ab300fd7bc0343bc262a7d089b1ad07e4fb6",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.3.5-1",
-            },
+            "scottland": "5f99a6b3739210591c8fa8c0118506866bf918ea8637c0c17cd8d1844441444c",
+            "scottland-omarchy": "19ddd59083b0654284e85a7ce23f3862ff94fcec7fc2533dd811b7dff10062bc",
         },
     },
     "v0.3.6": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.3.6",
-            "commit": "fe4b7283b99348ef560503a54e390d0089fca2df",
-            "tree": "8ef24b0a157021b476cab016ff9e308447e47869",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.3.6",
-            "source_pkgbuild_sha256": "25666943a4cffec9314a105e1c8d4025bc299a3414737764c79f6e2b2c4a5f08",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "7e38e55a5dccbc571d2da327ef63f912bd051e0ad533aa15c9d2a74e073657a4",
-        },
+        "commit": "fe4b7283b99348ef560503a54e390d0089fca2df",
+        "tree": "8ef24b0a157021b476cab016ff9e308447e47869",
+        "source_pkgbuild_sha256": "25666943a4cffec9314a105e1c8d4025bc299a3414737764c79f6e2b2c4a5f08",
+        "checksums_sha256": "7e38e55a5dccbc571d2da327ef63f912bd051e0ad533aa15c9d2a74e073657a4",
+        "version": "0.3.6-1",
+        "pkgbuild_sha256": "af5b38016e9f552fd7982d1456ed22b9f445d85f181ed14034be95e8a6032e3a",
+        "has_release_assets": False,
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.3.6-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.3.6-1-x86_64.pkg.tar.zst",
-                "sha256": "370f83bb0ce9c1358c6c006ed85c507e87dfd72ef01afac6a39673ec6c419a35",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "af5b38016e9f552fd7982d1456ed22b9f445d85f181ed14034be95e8a6032e3a",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.3.6-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.3.6-1-any.pkg.tar.zst",
-                "sha256": "6976497e74dca1e57d0f68a9dc636988d7606448daa7d53370911b0656b52e61",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "af5b38016e9f552fd7982d1456ed22b9f445d85f181ed14034be95e8a6032e3a",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.3.6-1",
-            },
+            "scottland": "370f83bb0ce9c1358c6c006ed85c507e87dfd72ef01afac6a39673ec6c419a35",
+            "scottland-omarchy": "6976497e74dca1e57d0f68a9dc636988d7606448daa7d53370911b0656b52e61",
         },
     },
     "v0.3.7": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.3.7",
-            "commit": "60f04ba44bf1b4f0fcf65d7d88ffa19ea0206eef",
-            "tree": "ed63e6d7bfd24681fdcecc2cfc95130964a19846",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.3.7",
-            "source_pkgbuild_sha256": "25666943a4cffec9314a105e1c8d4025bc299a3414737764c79f6e2b2c4a5f08",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "168bc958a9a3922e31eb01232b46ea0ed1dedd14b85192952fd6d9d9c775daa1",
-        },
+        "commit": "60f04ba44bf1b4f0fcf65d7d88ffa19ea0206eef",
+        "tree": "ed63e6d7bfd24681fdcecc2cfc95130964a19846",
+        "source_pkgbuild_sha256": "25666943a4cffec9314a105e1c8d4025bc299a3414737764c79f6e2b2c4a5f08",
+        "checksums_sha256": "168bc958a9a3922e31eb01232b46ea0ed1dedd14b85192952fd6d9d9c775daa1",
+        "version": "0.3.7-1",
+        "pkgbuild_sha256": "155579ca22851b43ba4b60e12cd2510f8ad440e19681d34e37e0e8860a8330be",
+        "has_release_assets": False,
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.3.7-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.3.7-1-x86_64.pkg.tar.zst",
-                "sha256": "c1ded7cbf7c65fbeb6d722ab1770362ba4c549b1b825fca2a2cf1b2f211a148d",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "155579ca22851b43ba4b60e12cd2510f8ad440e19681d34e37e0e8860a8330be",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.3.7-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.3.7-1-any.pkg.tar.zst",
-                "sha256": "59e76c143694e909c368ecf25c8a9b706a34f600eece6c948b3649fe8fcfe3b2",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "155579ca22851b43ba4b60e12cd2510f8ad440e19681d34e37e0e8860a8330be",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.3.7-1",
-            },
+            "scottland": "c1ded7cbf7c65fbeb6d722ab1770362ba4c549b1b825fca2a2cf1b2f211a148d",
+            "scottland-omarchy": "59e76c143694e909c368ecf25c8a9b706a34f600eece6c948b3649fe8fcfe3b2",
         },
     },
     "v0.4.1-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.1-rc1",
-            "commit": "dc155ea158dd8aee14bc9a30f451b7e73316586b",
-            "tree": "5ea3f22461b820144778512e674d3b632929ba27",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.1-rc1",
-            "source_pkgbuild_sha256": "18a6bb4730f73684113d52206e51f967b11fc64a004cb558b5a829833c60e9c8",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "c38fe0a9ad38408373cfadd092396793588ec9e178b748aabd030ec062c6c982",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.1-1-x86_64.pkg.tar.zst",
-                "sha256": "d233b0c4ecee076bf5392656352a7b585dfcbdbdef6b8a3f792bc542bf159182",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.1-1-any.pkg.tar.zst",
-                "sha256": "640de20c739d160a68d796e3dce9a3cc7ddb567925cbf8967716453aa8d14812",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.1-1-any.pkg.tar.zst",
-                "sha256": "faa032febe111b92b87a8c19aff5acc697d18a2d566a97c5a93678a18f2c1c23",
-            },
-        ],
+        "commit": "dc155ea158dd8aee14bc9a30f451b7e73316586b",
+        "tree": "5ea3f22461b820144778512e674d3b632929ba27",
+        "source_pkgbuild_sha256": "18a6bb4730f73684113d52206e51f967b11fc64a004cb558b5a829833c60e9c8",
+        "checksums_sha256": "c38fe0a9ad38408373cfadd092396793588ec9e178b748aabd030ec062c6c982",
+        "version": "0.4.1-1",
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.1-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.1-1-x86_64.pkg.tar.zst",
-                "sha256": "d233b0c4ecee076bf5392656352a7b585dfcbdbdef6b8a3f792bc542bf159182",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "18a6bb4730f73684113d52206e51f967b11fc64a004cb558b5a829833c60e9c8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.1-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.1-1-any.pkg.tar.zst",
-                "sha256": "640de20c739d160a68d796e3dce9a3cc7ddb567925cbf8967716453aa8d14812",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "18a6bb4730f73684113d52206e51f967b11fc64a004cb558b5a829833c60e9c8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.1-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.1-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.1-1-any.pkg.tar.zst",
-                "sha256": "faa032febe111b92b87a8c19aff5acc697d18a2d566a97c5a93678a18f2c1c23",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "18a6bb4730f73684113d52206e51f967b11fc64a004cb558b5a829833c60e9c8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.1-1",
-            },
-        },
-    },
-    "v0.4.2-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.2-rc1",
-            "commit": "6e3b6b3c458bf1ee7912d6e050a7ca4e05dcd766",
-            "tree": "15b84067cff1a3e2d7c3352de91eda295bee2e55",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.2-rc1",
-            "source_pkgbuild_sha256": "ad4df151f8fd136ffe6cd80b0af54fef773215fe703f0f01587492e868cd3714",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "4b72d2060c01ef3e67c8e81d0c61f44f43bd2b35bba2f23c886abb1ac745f972",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.2-1-x86_64.pkg.tar.zst",
-                "sha256": "33d2793fb3a31b5b1dad888a611a3451e86ac80131550f1b276031f62ffe8b0d",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.2-1-any.pkg.tar.zst",
-                "sha256": "bae94196a753fbbdbf9d241512ed31fffec5ce2579cb32270a4a17c980a03947",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.2-1-any.pkg.tar.zst",
-                "sha256": "8770602f2625af44f99fac0f2c47577017394e266acc4517d0165ffbb263aca8",
-            },
-        ],
-        "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.2-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.2-1-x86_64.pkg.tar.zst",
-                "sha256": "33d2793fb3a31b5b1dad888a611a3451e86ac80131550f1b276031f62ffe8b0d",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "ad4df151f8fd136ffe6cd80b0af54fef773215fe703f0f01587492e868cd3714",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.2-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.2-1-any.pkg.tar.zst",
-                "sha256": "bae94196a753fbbdbf9d241512ed31fffec5ce2579cb32270a4a17c980a03947",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "ad4df151f8fd136ffe6cd80b0af54fef773215fe703f0f01587492e868cd3714",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.2-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.2-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.2-1-any.pkg.tar.zst",
-                "sha256": "8770602f2625af44f99fac0f2c47577017394e266acc4517d0165ffbb263aca8",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "ad4df151f8fd136ffe6cd80b0af54fef773215fe703f0f01587492e868cd3714",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.2-1",
-            },
-        },
-    },
-    "v0.4.3-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.3-rc1",
-            "commit": "c908b89b5509be11879e9e20a0f57bc057f7f7b3",
-            "tree": "1fb5d32424bfcc97b3af94343f65b6622ce4d86e",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.3-rc1",
-            "source_pkgbuild_sha256": "7c96bf6d0979ebf0404ec058474de310cb59875433db97507377a0a4bdc0590e",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "26dc8f49d24bb704373f825e2db2ae2059d70fff2dff987d54e3322b3ec6a3ec",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.3-1-x86_64.pkg.tar.zst",
-                "sha256": "dad0446ef95d757fd090a4e3a1defea593dabe61c4ebe29603c52e1e3fa080d8",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.3-1-any.pkg.tar.zst",
-                "sha256": "7d4555835c5296109b1dc1aab10a3884d18981ed24bf93c492d371e94e59c711",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.3-1-any.pkg.tar.zst",
-                "sha256": "f9200c9077c9ff586f64193d3f051c4c83c32da2fde28c9486de9a7d3943f08b",
-            },
-        ],
-        "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.3-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.3-1-x86_64.pkg.tar.zst",
-                "sha256": "dad0446ef95d757fd090a4e3a1defea593dabe61c4ebe29603c52e1e3fa080d8",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "7c96bf6d0979ebf0404ec058474de310cb59875433db97507377a0a4bdc0590e",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.3-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.3-1-any.pkg.tar.zst",
-                "sha256": "f9200c9077c9ff586f64193d3f051c4c83c32da2fde28c9486de9a7d3943f08b",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "7c96bf6d0979ebf0404ec058474de310cb59875433db97507377a0a4bdc0590e",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.3-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.3-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.3-1-any.pkg.tar.zst",
-                "sha256": "7d4555835c5296109b1dc1aab10a3884d18981ed24bf93c492d371e94e59c711",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "7c96bf6d0979ebf0404ec058474de310cb59875433db97507377a0a4bdc0590e",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.3-1",
-            },
-        },
-    },
-    "v0.4.4-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.4-rc1",
-            "commit": "df37115b9108bd4853df1b693952026e5079a120",
-            "tree": "24d36bfbaf6b1a5d2fa81e8e4bc9d2e1f9bc527c",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.4-rc1",
-            "source_pkgbuild_sha256": "98944fd1c9a05c6d36c8108c5f8401b9bfeb3d695812ff9a2e6227d5a84dbe82",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "31efebf4bb1182583c615d923a5de5497bf7ab578062754f15fd39026f0ee821",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.4-1-x86_64.pkg.tar.zst",
-                "sha256": "08322e97c4b55a5cdbb56729c57c9cf6f702da2d8f254f2bea209f74f2e15e9c",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.4-1-any.pkg.tar.zst",
-                "sha256": "734bde729571146db57ff5e67e9d3157d6956051aac771783425283b8a10a646",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.4-1-any.pkg.tar.zst",
-                "sha256": "fb5f4f10fe906470765210d438fcac1958a4029114cd01e6a859342171a588fb",
-            },
-        ],
-        "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.4-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.4-1-x86_64.pkg.tar.zst",
-                "sha256": "08322e97c4b55a5cdbb56729c57c9cf6f702da2d8f254f2bea209f74f2e15e9c",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "98944fd1c9a05c6d36c8108c5f8401b9bfeb3d695812ff9a2e6227d5a84dbe82",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.4-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.4-1-any.pkg.tar.zst",
-                "sha256": "fb5f4f10fe906470765210d438fcac1958a4029114cd01e6a859342171a588fb",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "98944fd1c9a05c6d36c8108c5f8401b9bfeb3d695812ff9a2e6227d5a84dbe82",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.4-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.4-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.4-1-any.pkg.tar.zst",
-                "sha256": "734bde729571146db57ff5e67e9d3157d6956051aac771783425283b8a10a646",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "98944fd1c9a05c6d36c8108c5f8401b9bfeb3d695812ff9a2e6227d5a84dbe82",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.4-1",
-            },
+            "scottland": "d233b0c4ecee076bf5392656352a7b585dfcbdbdef6b8a3f792bc542bf159182",
+            "scottland-sunlight": "640de20c739d160a68d796e3dce9a3cc7ddb567925cbf8967716453aa8d14812",
+            "scottland-omarchy": "faa032febe111b92b87a8c19aff5acc697d18a2d566a97c5a93678a18f2c1c23",
         },
     },
     "v0.4.13-rc2": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.13-rc2",
-            "commit": "f647fa55c9b59abb7fed48718d16b5218623beb7",
-            "tree": "ccb10b7377a64dabf77708ef568351b1ee42cffb",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.13-rc2",
-            "source_pkgbuild_sha256": "cf4ed54b0400800c02104dc404f7b1d962a99a85a7a619705bbd170bd4768b4a",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "65fdd488aab0648551ffa9496562af70817f7d8b63518a89187d286ba10686ad",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.13-2-x86_64.pkg.tar.zst",
-                "sha256": "f8dbee3fa11106bbc13d31243fa910fabaf54d07ee053e777b1a68c75991c522",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.13-2-any.pkg.tar.zst",
-                "sha256": "0f7e25c465be846bbf3907fd0e4778ec27c525eae99648598e45a0cc6dddc973",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.13-2-any.pkg.tar.zst",
-                "sha256": "a877960a21c1c187dc2357cf84f4d3fc003b45c4414d13237417d8ade792eef0",
-            },
-        ],
+        "commit": "f647fa55c9b59abb7fed48718d16b5218623beb7",
+        "tree": "ccb10b7377a64dabf77708ef568351b1ee42cffb",
+        "source_pkgbuild_sha256": "cf4ed54b0400800c02104dc404f7b1d962a99a85a7a619705bbd170bd4768b4a",
+        "checksums_sha256": "65fdd488aab0648551ffa9496562af70817f7d8b63518a89187d286ba10686ad",
+        "version": "0.4.13-2",
+        "packager": "Scottland Release <release@example.invalid>",
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.13-2",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.13-2-x86_64.pkg.tar.zst",
-                "sha256": "f8dbee3fa11106bbc13d31243fa910fabaf54d07ee053e777b1a68c75991c522",
-                "packager": "Scottland Release <release@example.invalid>",
-                "pkgbuild_sha256": "cf4ed54b0400800c02104dc404f7b1d962a99a85a7a619705bbd170bd4768b4a",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.13-2",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.13-2-any.pkg.tar.zst",
-                "sha256": "a877960a21c1c187dc2357cf84f4d3fc003b45c4414d13237417d8ade792eef0",
-                "packager": "Scottland Release <release@example.invalid>",
-                "pkgbuild_sha256": "cf4ed54b0400800c02104dc404f7b1d962a99a85a7a619705bbd170bd4768b4a",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.13-2",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.13-2",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.13-2-any.pkg.tar.zst",
-                "sha256": "0f7e25c465be846bbf3907fd0e4778ec27c525eae99648598e45a0cc6dddc973",
-                "packager": "Scottland Release <release@example.invalid>",
-                "pkgbuild_sha256": "cf4ed54b0400800c02104dc404f7b1d962a99a85a7a619705bbd170bd4768b4a",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.13-2",
-            },
+            "scottland": "f8dbee3fa11106bbc13d31243fa910fabaf54d07ee053e777b1a68c75991c522",
+            "scottland-omarchy": "0f7e25c465be846bbf3907fd0e4778ec27c525eae99648598e45a0cc6dddc973",
+            "scottland-sunlight": "a877960a21c1c187dc2357cf84f4d3fc003b45c4414d13237417d8ade792eef0",
         },
     },
     "v0.4.14-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.14-rc1",
-            "commit": "bac66a511523848cd5a7ba2af0373899f450ddad",
-            "tree": "ce10808468a08851c930327bbc7e13d391140958",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.14-rc1",
-            "source_pkgbuild_sha256": "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "09c4f3164ea5c31f19915bb1942b0128b5597349249f53f5ba9a4deaeac1d127",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.14-1-x86_64.pkg.tar.zst",
-                "sha256": "81f72cc7aee71a0ec676d28b521cf2d851c708c7ce64ace2afa227a008937b77",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.14-1-any.pkg.tar.zst",
-                "sha256": "f8eacc59384cd104f307803e0838a889ab3960299fe924818bba4fa5992852fe",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.14-1-any.pkg.tar.zst",
-                "sha256": "876d63bb956150259e4f03e29fb05a9c756f8e4ef6b77606df4a74bc6bc4dca2",
-            },
-        ],
+        "commit": "bac66a511523848cd5a7ba2af0373899f450ddad",
+        "tree": "ce10808468a08851c930327bbc7e13d391140958",
+        "source_pkgbuild_sha256": "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
+        "checksums_sha256": "09c4f3164ea5c31f19915bb1942b0128b5597349249f53f5ba9a4deaeac1d127",
+        "version": "0.4.14-1",
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.14-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.14-1-x86_64.pkg.tar.zst",
-                "sha256": "81f72cc7aee71a0ec676d28b521cf2d851c708c7ce64ace2afa227a008937b77",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.14-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.14-1-any.pkg.tar.zst",
-                "sha256": "876d63bb956150259e4f03e29fb05a9c756f8e4ef6b77606df4a74bc6bc4dca2",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.14-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.14-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.14-1-any.pkg.tar.zst",
-                "sha256": "f8eacc59384cd104f307803e0838a889ab3960299fe924818bba4fa5992852fe",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "d09cec5bed56c902bc90512ed7f39e1d06cba04dd325a7627e5f3e64e7922674",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.14-1",
-            },
+            "scottland": "81f72cc7aee71a0ec676d28b521cf2d851c708c7ce64ace2afa227a008937b77",
+            "scottland-omarchy": "f8eacc59384cd104f307803e0838a889ab3960299fe924818bba4fa5992852fe",
+            "scottland-sunlight": "876d63bb956150259e4f03e29fb05a9c756f8e4ef6b77606df4a74bc6bc4dca2",
         },
     },
     "v0.4.15-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.15-rc1",
-            "commit": "afffffc8e19ff62d7ca66c828c242e33fea23314",
-            "tree": "2daf54fe45ab733f0da07a2cd2f3a2960fd8ff56",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.15-rc1",
-            "source_pkgbuild_sha256": "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "768ce4243b8b2357ab6365d39ccc570dcaa4460f12f54d1a0e411b35460c4dbd",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.15-1-x86_64.pkg.tar.zst",
-                "sha256": "f5721c004ab23328552d49329b4baf4607341eb0b1f0c40186eefad83b46e8c6",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.15-1-any.pkg.tar.zst",
-                "sha256": "e64b154e5f9a105a3adb201eae2998952869c1947014617acc40873d6cb424c0",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.15-1-any.pkg.tar.zst",
-                "sha256": "3ebd2df822be487f8bdc878e27bfffe5ff3b0504e4b32573c998e51dde0a85f8",
-            },
-        ],
+        "commit": "afffffc8e19ff62d7ca66c828c242e33fea23314",
+        "tree": "2daf54fe45ab733f0da07a2cd2f3a2960fd8ff56",
+        "source_pkgbuild_sha256": "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
+        "checksums_sha256": "768ce4243b8b2357ab6365d39ccc570dcaa4460f12f54d1a0e411b35460c4dbd",
+        "version": "0.4.15-1",
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.15-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.15-1-x86_64.pkg.tar.zst",
-                "sha256": "f5721c004ab23328552d49329b4baf4607341eb0b1f0c40186eefad83b46e8c6",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.15-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.15-1-any.pkg.tar.zst",
-                "sha256": "3ebd2df822be487f8bdc878e27bfffe5ff3b0504e4b32573c998e51dde0a85f8",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.15-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.15-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.15-1-any.pkg.tar.zst",
-                "sha256": "e64b154e5f9a105a3adb201eae2998952869c1947014617acc40873d6cb424c0",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "c1f2c0b1d76399721fdac09491796fc8744a10951c6c24e510a0208e02ac11ed",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.15-1",
-            },
+            "scottland": "f5721c004ab23328552d49329b4baf4607341eb0b1f0c40186eefad83b46e8c6",
+            "scottland-omarchy": "e64b154e5f9a105a3adb201eae2998952869c1947014617acc40873d6cb424c0",
+            "scottland-sunlight": "3ebd2df822be487f8bdc878e27bfffe5ff3b0504e4b32573c998e51dde0a85f8",
         },
     },
     "v0.4.16-rc1": {
-        "source": {
-            "repository": SCOTTLAND_REPOSITORY,
-            "tag": "v0.4.16-rc1",
-            "commit": "892a062706f7c89a6be24da5fc018133a9995fee",
-            "tree": "3d7b7fac432a03565186b7970163b72b96f2f044",
-            "release_url": "https://github.com/clickety-clacks/scottland/releases/tag/v0.4.16-rc1",
-            "source_pkgbuild_sha256": "8c28e04dd0645222463c17abf4e74e37ae2b3abad9a1624ebcb4e8cdacb728d8",
-        },
-        "checksums": {
-            "filename": "SHA256SUMS",
-            "sha256": "1f018bc4b811a596ee0f2f45c33c41d5402f57bf2a9255599e12ef9f8a2395c2",
-        },
-        "release_assets": [
-            {
-                "filename": "scottland-0.4.16-1-x86_64.pkg.tar.zst",
-                "sha256": "422f680cdf0f71bc8043b4e20408e44f65839ea09efd808e166d1b2664226791",
-            },
-            {
-                "filename": "scottland-omarchy-0.4.16-1-any.pkg.tar.zst",
-                "sha256": "69440cb4e88c09053ff4227ce5322fab41c3c696767cc5158e62bd32452598e2",
-            },
-            {
-                "filename": "scottland-sunlight-0.4.16-1-any.pkg.tar.zst",
-                "sha256": "6ed69c26f9f6a26d6cf68fc49c5e4ed26120692a97c81e12e747dcb09781136b",
-            },
-        ],
+        "commit": "892a062706f7c89a6be24da5fc018133a9995fee",
+        "tree": "3d7b7fac432a03565186b7970163b72b96f2f044",
+        "source_pkgbuild_sha256": "8c28e04dd0645222463c17abf4e74e37ae2b3abad9a1624ebcb4e8cdacb728d8",
+        "checksums_sha256": "1f018bc4b811a596ee0f2f45c33c41d5402f57bf2a9255599e12ef9f8a2395c2",
+        "version": "0.4.16-1",
         "packages": {
-            "scottland": {
-                "name": "scottland",
-                "version": "0.4.16-1",
-                "architecture": "x86_64",
-                "filename": "scottland-0.4.16-1-x86_64.pkg.tar.zst",
-                "sha256": "422f680cdf0f71bc8043b4e20408e44f65839ea09efd808e166d1b2664226791",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "8c28e04dd0645222463c17abf4e74e37ae2b3abad9a1624ebcb4e8cdacb728d8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "wayfire",
-            },
-            "scottland-sunlight": {
-                "name": "scottland-sunlight",
-                "version": "0.4.16-1",
-                "architecture": "any",
-                "filename": "scottland-sunlight-0.4.16-1-any.pkg.tar.zst",
-                "sha256": "6ed69c26f9f6a26d6cf68fc49c5e4ed26120692a97c81e12e747dcb09781136b",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "8c28e04dd0645222463c17abf4e74e37ae2b3abad9a1624ebcb4e8cdacb728d8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.16-1",
-            },
-            "scottland-omarchy": {
-                "name": "scottland-omarchy",
-                "version": "0.4.16-1",
-                "architecture": "any",
-                "filename": "scottland-omarchy-0.4.16-1-any.pkg.tar.zst",
-                "sha256": "69440cb4e88c09053ff4227ce5322fab41c3c696767cc5158e62bd32452598e2",
-                "packager": "Unknown Packager",
-                "pkgbuild_sha256": "8c28e04dd0645222463c17abf4e74e37ae2b3abad9a1624ebcb4e8cdacb728d8",
-                "wayfire_build": "0.11.0-1",
-                "required_dependency": "scottland=0.4.16-1",
-            },
+            "scottland": "422f680cdf0f71bc8043b4e20408e44f65839ea09efd808e166d1b2664226791",
+            "scottland-omarchy": "69440cb4e88c09053ff4227ce5322fab41c3c696767cc5158e62bd32452598e2",
+            "scottland-sunlight": "6ed69c26f9f6a26d6cf68fc49c5e4ed26120692a97c81e12e747dcb09781136b",
+        },
+    },
+    "v0.4.2-rc1": {
+        "commit": "6e3b6b3c458bf1ee7912d6e050a7ca4e05dcd766",
+        "tree": "15b84067cff1a3e2d7c3352de91eda295bee2e55",
+        "source_pkgbuild_sha256": "ad4df151f8fd136ffe6cd80b0af54fef773215fe703f0f01587492e868cd3714",
+        "checksums_sha256": "4b72d2060c01ef3e67c8e81d0c61f44f43bd2b35bba2f23c886abb1ac745f972",
+        "version": "0.4.2-1",
+        "packages": {
+            "scottland": "33d2793fb3a31b5b1dad888a611a3451e86ac80131550f1b276031f62ffe8b0d",
+            "scottland-sunlight": "bae94196a753fbbdbf9d241512ed31fffec5ce2579cb32270a4a17c980a03947",
+            "scottland-omarchy": "8770602f2625af44f99fac0f2c47577017394e266acc4517d0165ffbb263aca8",
+        },
+    },
+    "v0.4.3-rc1": {
+        "commit": "c908b89b5509be11879e9e20a0f57bc057f7f7b3",
+        "tree": "1fb5d32424bfcc97b3af94343f65b6622ce4d86e",
+        "source_pkgbuild_sha256": "7c96bf6d0979ebf0404ec058474de310cb59875433db97507377a0a4bdc0590e",
+        "checksums_sha256": "26dc8f49d24bb704373f825e2db2ae2059d70fff2dff987d54e3322b3ec6a3ec",
+        "version": "0.4.3-1",
+        "packages": {
+            "scottland": "dad0446ef95d757fd090a4e3a1defea593dabe61c4ebe29603c52e1e3fa080d8",
+            "scottland-omarchy": "7d4555835c5296109b1dc1aab10a3884d18981ed24bf93c492d371e94e59c711",
+            "scottland-sunlight": "f9200c9077c9ff586f64193d3f051c4c83c32da2fde28c9486de9a7d3943f08b",
+        },
+    },
+    "v0.4.4-rc1": {
+        "commit": "df37115b9108bd4853df1b693952026e5079a120",
+        "tree": "24d36bfbaf6b1a5d2fa81e8e4bc9d2e1f9bc527c",
+        "source_pkgbuild_sha256": "98944fd1c9a05c6d36c8108c5f8401b9bfeb3d695812ff9a2e6227d5a84dbe82",
+        "checksums_sha256": "31efebf4bb1182583c615d923a5de5497bf7ab578062754f15fd39026f0ee821",
+        "version": "0.4.4-1",
+        "packages": {
+            "scottland": "08322e97c4b55a5cdbb56729c57c9cf6f702da2d8f254f2bea209f74f2e15e9c",
+            "scottland-omarchy": "734bde729571146db57ff5e67e9d3157d6956051aac771783425283b8a10a646",
+            "scottland-sunlight": "fb5f4f10fe906470765210d438fcac1958a4029114cd01e6a859342171a588fb",
         },
     },
 }
@@ -783,7 +264,8 @@ def package_info(path: Path) -> dict[str, str]:
     return parse_package_info(completed.stdout, path.name)
 
 
-def build_info(path: Path) -> dict[str, str]:
+def build_info_details(path: Path) -> dict[str, Any]:
+    """Read both build identity and installed package records from .BUILDINFO."""
     completed = subprocess.run(
         ["bsdtar", "-xOf", str(path), ".BUILDINFO"],
         check=False,
@@ -802,6 +284,7 @@ def build_info(path: Path) -> dict[str, str]:
         if len(fields.get(field, [])) != 1 or not fields[field][0]:
             fail(f"{path.name} build metadata must contain exactly one non-empty {field} field")
     return {
+        "installed": fields.get("installed", []),
         "name": fields["pkgname"][0],
         "version": fields["pkgver"][0],
         "arch": fields["pkgarch"][0],
@@ -810,25 +293,10 @@ def build_info(path: Path) -> dict[str, str]:
     }
 
 
-def build_info_details(path: Path) -> dict[str, Any]:
-    """Return the pinned build identity plus repeated installed package records."""
-    completed = subprocess.run(
-        ["bsdtar", "-xOf", str(path), ".BUILDINFO"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        fail(f"cannot read build metadata from {path.name}")
-    fields: dict[str, list[str]] = {}
-    for line in completed.stdout.splitlines():
-        if " = " not in line:
-            continue
-        key, value = line.split(" = ", 1)
-        fields.setdefault(key, []).append(value)
-    identity = build_info(path)
-    installed = fields.get("installed", [])
-    return {**identity, "installed": installed}
+def build_info(path: Path) -> dict[str, str]:
+    identity = build_info_details(path)
+    del identity["installed"]
+    return identity
 
 
 def package_dependencies(path: Path) -> list[str]:
@@ -848,7 +316,47 @@ def package_dependencies(path: Path) -> list[str]:
 
 
 def scottland_pair_manifest_path() -> Path:
-    return Path(__file__).with_name(SCOTTLAND_PAIR_MANIFESTS[DEFAULT_SCOTTLAND_PAIR_TAG])
+    return Path(__file__).with_name(f"scottland-{DEFAULT_SCOTTLAND_PAIR_TAG}-input.json")
+
+
+def scottland_pair_pin(tag: str) -> dict[str, Any] | None:
+    release = SCOTTLAND_RELEASES.get(tag)
+    if release is None:
+        return None
+    source = {
+        "tag": tag,
+        "repository": SCOTTLAND_REPOSITORY,
+        "release_url": f"https://github.com/{SCOTTLAND_REPOSITORY}/releases/tag/{tag}",
+        "commit": release["commit"],
+        "tree": release["tree"],
+        "source_pkgbuild_sha256": release["source_pkgbuild_sha256"],
+    }
+    version = release["version"]
+    packages = {}
+    for name, digest in release["packages"].items():
+        arch = "x86_64" if name == "scottland" else "any"
+        packages[name] = {
+            "name": name,
+            "version": version,
+            "architecture": arch,
+            "filename": f"{name}-{version}-{arch}.pkg.tar.zst",
+            "sha256": digest,
+            "packager": release.get("packager", "Unknown Packager"),
+            "pkgbuild_sha256": release.get("pkgbuild_sha256", source["source_pkgbuild_sha256"]),
+            "wayfire_build": "0.11.0-1",
+            "required_dependency": "wayfire" if name == "scottland" else f"scottland={version}",
+        }
+    pin = {
+        "source": source,
+        "checksums": {"filename": "SHA256SUMS", "sha256": release["checksums_sha256"]},
+        "packages": packages,
+    }
+    if release.get("has_release_assets", True):
+        pin["release_assets"] = [
+            {"filename": package["filename"], "sha256": package["sha256"]}
+            for package in packages.values()
+        ]
+    return pin
 
 
 def load_scottland_pair_manifest(path: Path | None = None) -> dict[str, Any]:
@@ -870,7 +378,7 @@ def load_scottland_pair_manifest(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(source, dict):
         fail("Scottland source identity has invalid fields")
     source_tag = source.get("tag")
-    pair_pin = SCOTTLAND_PAIR_PINS.get(source_tag) if isinstance(source_tag, str) else None
+    pair_pin = scottland_pair_pin(source_tag) if isinstance(source_tag, str) else None
     if pair_pin is None or source != pair_pin["source"] or manifest["checksums"] != pair_pin["checksums"]:
         fail("Scottland pair input manifest differs from the pinned upstream source or release checksum")
     if manifest.get("release_assets") != pair_pin.get("release_assets"):
