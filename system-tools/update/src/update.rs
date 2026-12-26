@@ -450,21 +450,24 @@ fn package_versions<const N: usize>(packages: [&str; N]) -> Result<[Option<Strin
     if N == 1 {
         return Ok(versions);
     }
-    // Missing targets return 1 but leave the other rows on stdout. If a
-    // provider makes a partial result ambiguous, ask for each target alone.
-    if output.status.code() == Some(1)
-        && rows.all(|(name, version)| {
-            let Some(i) = packages.iter().position(|&package| package == name) else {
-                return false;
-            };
-            versions[i].replace(version.to_owned()).is_none()
-        })
-    {
-        return Ok(versions);
+    // On a missing target pacman still prints installed packages. Named rows
+    // are conclusive. Unmatched or duplicate rows can be virtual providers.
+    if output.status.code() == Some(1) {
+        let rows: Vec<_> = rows.collect();
+        versions = packages.map(|package| {
+            rows.iter()
+                .find(|(name, _)| *name == package)
+                .map(|(_, version)| (*version).to_owned())
+        });
+        if versions.iter().flatten().count() == rows.len() {
+            return Ok(versions);
+        }
     }
     for (slot, package) in versions.iter_mut().zip(packages) {
-        let [version] = package_versions([package])?;
-        *slot = version;
+        if slot.is_none() {
+            let [version] = package_versions([package])?;
+            *slot = version;
+        }
     }
     Ok(versions)
 }
