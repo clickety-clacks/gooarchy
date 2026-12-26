@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1187,19 +1188,25 @@ def verify_flavorings_prebuilt_package(archive: Path) -> dict[str, Any]:
     return verify_flavorings_input(archive, manifest_path, recipe_path)
 
 
-def stage_flavorings_input(archive: Path, output: Path, manifest_path: Path, recipe_path: Path) -> dict[str, Any]:
-    """Copy a prebuilt input into private staging, then validate the staged bytes."""
+def _stage_prebuilt_input(
+    archive: Path,
+    output: Path,
+    manifest_path: Path,
+    recipe_path: Path,
+    label: str,
+    verify: Callable[[Path, Path, Path], dict[str, Any]],
+) -> dict[str, Any]:
     if output.exists() or output.is_symlink():
-        fail("staged Flavorings output already exists")
+        fail(f"staged {label} output already exists")
     if not hasattr(os, "O_NOFOLLOW"):
-        fail("safe Flavorings input staging requires O_NOFOLLOW support")
+        fail(f"safe {label} input staging requires O_NOFOLLOW support")
 
     source_fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     output_fd = -1
     created_output = False
     try:
         if not stat.S_ISREG(os.fstat(source_fd).st_mode):
-            fail("prebuilt Flavorings input must be a regular package archive")
+            fail(f"prebuilt {label} input must be a regular package archive")
         output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         created_output = True
         with os.fdopen(source_fd, "rb") as source:
@@ -1208,7 +1215,7 @@ def stage_flavorings_input(archive: Path, output: Path, manifest_path: Path, rec
                 output_fd = -1
                 shutil.copyfileobj(source, destination)
         os.chmod(output, 0o400)
-        return verify_flavorings_input(output, manifest_path, recipe_path)
+        return verify(output, manifest_path, recipe_path)
     except BaseException:
         if created_output:
             output.unlink(missing_ok=True)
@@ -1218,6 +1225,11 @@ def stage_flavorings_input(archive: Path, output: Path, manifest_path: Path, rec
             os.close(source_fd)
         if output_fd >= 0:
             os.close(output_fd)
+
+
+def stage_flavorings_input(archive: Path, output: Path, manifest_path: Path, recipe_path: Path) -> dict[str, Any]:
+    """Copy a prebuilt input into private staging, then validate the staged bytes."""
+    return _stage_prebuilt_input(archive, output, manifest_path, recipe_path, "Flavorings", verify_flavorings_input)
 
 
 def cua_driver_recipe_identity(recipe_path: Path) -> dict[str, Any]:
@@ -1336,35 +1348,7 @@ def cua_driver_source_revision(manifest: dict[str, Any]) -> str:
 
 def stage_cua_driver_input(archive: Path, output: Path, manifest_path: Path, recipe_path: Path) -> dict[str, Any]:
     """Copy an approved cua-driver archive byte-for-byte into private staging."""
-    if output.exists() or output.is_symlink():
-        fail("staged cua-driver output already exists")
-    if not hasattr(os, "O_NOFOLLOW"):
-        fail("safe cua-driver input staging requires O_NOFOLLOW support")
-
-    source_fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    output_fd = -1
-    created_output = False
-    try:
-        if not stat.S_ISREG(os.fstat(source_fd).st_mode):
-            fail("prebuilt cua-driver input must be a regular package archive")
-        output_fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        created_output = True
-        with os.fdopen(source_fd, "rb") as source:
-            source_fd = -1
-            with os.fdopen(output_fd, "wb") as destination:
-                output_fd = -1
-                shutil.copyfileobj(source, destination)
-        os.chmod(output, 0o400)
-        return verify_cua_driver_input(output, manifest_path, recipe_path)
-    except BaseException:
-        if created_output:
-            output.unlink(missing_ok=True)
-        raise
-    finally:
-        if source_fd >= 0:
-            os.close(source_fd)
-        if output_fd >= 0:
-            os.close(output_fd)
+    return _stage_prebuilt_input(archive, output, manifest_path, recipe_path, "cua-driver", verify_cua_driver_input)
 
 
 def load_sources(path: Path) -> dict[str, dict[str, Any]]:
