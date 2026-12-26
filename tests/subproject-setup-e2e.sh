@@ -33,7 +33,7 @@ if [[ -n ${GOOARCHY_REVISION:-} ]] || git cat-file -e HEAD:tests/e2e/distro/run 
     # Configure the VM profiles at the same roots for the selected fixture.
     tools/setup-subproject . distro
     tools/setup-subproject ask
-    test -s ask/org-e2e/native-input.tar
+    "$root/tests/check-ask-source.sh" ask/org-e2e/native-input.tar "$source_commit"
     test -z "$(git status --porcelain --untracked-files=all)"
     mkdir "$tmp/distro"
     tar -xOf org-e2e/native-input.tar source.tar | tar -xf - -C "$tmp/distro"
