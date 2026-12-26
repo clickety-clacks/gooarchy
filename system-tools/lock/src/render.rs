@@ -45,9 +45,9 @@ pub fn parse_palette(contents: &str) -> Option<Palette> {
             continue;
         }
         let color = [
-            u8::from_str_radix(&value[1..3], 16).ok()?,
-            u8::from_str_radix(&value[3..5], 16).ok()?,
-            u8::from_str_radix(&value[5..7], 16).ok()?,
+            u8::from_str_radix(value.get(1..3)?, 16).ok()?,
+            u8::from_str_radix(value.get(3..5)?, 16).ok()?,
+            u8::from_str_radix(value.get(5..7)?, 16).ok()?,
         ];
         match field {
             0 => palette.background = color,
@@ -104,52 +104,43 @@ pub fn lookup_theme() -> Option<Palette> {
     parse_palette(&colors)
 }
 
-fn draw_rect(
-    pixels: &mut [u8],
+struct Frame {
+    pixels: Vec<[u8; 4]>,
     width: usize,
     height: usize,
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-    color: [u8; 3],
-) {
-    for row in y.min(height)..y.saturating_add(h).min(height) {
-        for col in x.min(width)..x.saturating_add(w).min(width) {
-            let at = (row * width + col) * 4;
-            pixels[at..at + 4].copy_from_slice(&[color[2], color[1], color[0], 0xff]);
-        }
-    }
 }
 
-fn draw_text(
-    pixels: &mut [u8],
-    width: usize,
-    height: usize,
-    x: usize,
-    y: usize,
-    text: &str,
-    scale: usize,
-    color: [u8; 3],
-) {
-    for (index, ch) in text.chars().take(80).enumerate() {
-        let glyph = BASIC_FONTS
-            .get(ch)
-            .or_else(|| BASIC_FONTS.get('?'))
-            .unwrap_or([0; 8]);
-        for (row, bits) in glyph.iter().enumerate() {
-            for bit in 0..8 {
-                if bits & (1 << bit) != 0 {
-                    draw_rect(
-                        pixels,
-                        width,
-                        height,
-                        x + (index * 8 + bit) * scale,
-                        y + row * scale,
-                        scale,
-                        scale,
-                        color,
-                    );
+fn argb_pixel([red, green, blue]: [u8; 3]) -> [u8; 4] {
+    [blue, green, red, 0xff]
+}
+
+impl Frame {
+    fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, color: [u8; 3]) {
+        let left = x.min(self.width);
+        let right = x.saturating_add(w).min(self.width);
+        for row in y.min(self.height)..y.saturating_add(h).min(self.height) {
+            let start = row * self.width;
+            self.pixels[start + left..start + right].fill(argb_pixel(color));
+        }
+    }
+
+    fn text(&mut self, x: usize, y: usize, text: &str, scale: usize, color: [u8; 3]) {
+        for (index, ch) in text.chars().take(80).enumerate() {
+            let glyph = BASIC_FONTS
+                .get(ch)
+                .or_else(|| BASIC_FONTS.get('?'))
+                .unwrap_or([0; 8]);
+            for (row, bits) in glyph.iter().enumerate() {
+                for bit in 0..8 {
+                    if bits & (1 << bit) != 0 {
+                        self.rect(
+                            x + (index * 8 + bit) * scale,
+                            y + row * scale,
+                            scale,
+                            scale,
+                            color,
+                        );
+                    }
                 }
             }
         }
@@ -169,78 +160,34 @@ pub fn buffer(
         .and_then(|n| n.checked_mul(4))
         .filter(|&n| n <= 128 * 1024 * 1024 && n <= i32::MAX as usize)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "lock surface too large"))?;
-    let mut pixels = vec![0u8; bytes];
-    draw_rect(
-        &mut pixels,
+    let palette = state.palette;
+    let mut frame = Frame {
+        pixels: vec![argb_pixel(palette.background); bytes / 4],
         width,
         height,
-        0,
-        0,
-        width,
-        height,
-        state.palette.background,
-    );
+    };
     let scale = if width >= 1280 { 3 } else { 2 };
     let left = width.saturating_sub(480) / 2;
     let top = height.saturating_sub(180) / 2;
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        left,
-        top,
-        "Gooarchy",
-        scale,
-        state.palette.accent,
-    );
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        left,
-        top + 46,
-        &state.account,
-        2,
-        state.palette.foreground,
-    );
-    draw_rect(
-        &mut pixels,
-        width,
-        height,
+    frame.text(left, top, "Gooarchy", scale, palette.accent);
+    frame.text(left, top + 46, &state.account, 2, palette.foreground);
+    frame.rect(
         left,
         top + 80,
         width.saturating_sub(left * 2).min(480),
         42,
-        state.palette.accent,
+        palette.accent,
     );
     let dots = "*".repeat(state.password.len().min(48));
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        left + 12,
-        top + 90,
-        &dots,
-        2,
-        state.palette.background,
-    );
-    draw_text(
-        &mut pixels,
-        width,
-        height,
-        left,
-        top + 138,
-        state.status,
-        2,
-        state.palette.foreground,
-    );
+    frame.text(left + 12, top + 90, &dots, 2, palette.background);
+    frame.text(left, top + 138, state.status, 2, palette.foreground);
 
     let fd = unsafe { libc::memfd_create(c"gooarchy-lock-frame".as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
     let mut file = unsafe { File::from_raw_fd(fd) };
-    file.write_all(&pixels)?;
+    file.write_all(frame.pixels.as_flattened())?;
     let shm = state
         .shm
         .as_ref()

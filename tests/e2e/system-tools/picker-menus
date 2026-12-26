@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Exercise the package and web-app pickers through the built Linux CLI."""
+
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+
+
+def fixture_command(path, body):
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+
+
+def package_picker(cli, env, scratch):
+    fixture_command(scratch / "pacman", """
+case "$1" in
+    -Qqe) printf '%s\\n' zebra alpha zebra ;;
+    -Q) exit 0 ;;
+    *) exit 9 ;;
+esac""")
+    fixture_command(scratch / "sudo", 'printf "%s\\n" "$@" >> "$HOME/calls"\nexit "${SUDO_STATUS:-0}"')
+    calls = scratch / "calls"
+    command = [cli, "software", "pkg", "remove"]
+    menu = b"1. zebra\n2. alpha\nSelect packages to remove: "
+
+    for answer, error in [(b"", b""), (b"0", b""), (b"1 0", b"start at 1"),
+                          (b"3", b"not in the list"), (b"1 x", b"choose listed numbers")]:
+        result = subprocess.run(command, input=answer + b"\n", capture_output=True, env=env, timeout=10)
+        assert result.returncode == (2 if error else 0), result
+        assert result.stdout == menu, result
+        assert (error in result.stderr if error else not result.stderr), result
+        assert not calls.exists()
+
+    # A user cannot answer until the entire menu, including its unterminated prompt, is visible.
+    with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        try:
+            seen = b""
+            while len(seen) < len(menu):
+                assert select.select([proc.stdout], [], [], 10)[0], f"stalled after {seen!r}"
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                assert chunk, f"premature EOF after {seen!r}"
+                seen += chunk
+            assert seen == menu, seen
+            output, error = proc.communicate(b"2, 1 2\n", timeout=10)
+        finally:
+            proc.kill()
+    assert proc.returncode == 0 and b"Remove packages: alpha, zebra." in output, (output, error)
+    assert calls.read_text().splitlines() == ["pacman", "-Rns", "--", "alpha", "zebra"]
+    calls.unlink()
+
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run(command, env=env, input=b"\n", stdout=full, stderr=subprocess.PIPE, timeout=10)
+    assert result.returncode == 1 and b"No space left" in result.stderr, result
+    assert not calls.exists()
+
+    result = subprocess.run(command, input=b"1\n", capture_output=True, env=env | {"SUDO_STATUS": "7"}, timeout=10)
+    assert result.returncode == 1 and b"sudo failed" in result.stderr, result
+
+
+def webapp_picker(cli, env, scratch):
+    def webapp(*args, answer="", status=0):
+        result = subprocess.run([cli, "software", "webapp", *args], input=answer, text=True,
+                                env=env, capture_output=True, timeout=10)
+        assert result.returncode == status, result
+        return result
+
+    for name in ["Zebra", "Alpha"]:
+        webapp("install", name, "example.org")
+    apps = scratch / "applications"
+    unmanaged = apps / "gooarchy-webapp-other.desktop"
+    unmanaged.write_text("Name=Other\n")
+    assert "refusing to replace" in webapp("install", "Other", "example.org", status=1).stderr
+    webapp("install", "Alpha", "example.org/updated")
+    alpha = apps / "gooarchy-webapp-alpha.desktop"
+    assert "https://example.org/updated" in alpha.read_text()
+    original = {p.name: p.read_bytes() for p in apps.iterdir()}
+    menu = "1. Alpha\n2. Zebra\nSelect a web app to remove: "
+    for answer in ["\n", "0\n", ", ,\n", "1 2\n"]:
+        multiple = answer == "1 2\n"
+        result = webapp("remove", answer=answer, status=2 if multiple else 0)
+        assert result.stdout == menu, result
+        assert ("choose one number" in result.stderr if multiple else not result.stderr), result
+        assert {p.name: p.read_bytes() for p in apps.iterdir()} == original
+
+    result = webapp("remove", answer="1,1\n")
+    assert "Removed web app Alpha" in result.stdout, result
+    assert "Undo: gooarchy software webapp install 'Alpha' 'https://example.org/updated'" in result.stdout
+    del original[alpha.name]
+    assert {p.name: p.read_bytes() for p in apps.iterdir()} == original
+    assert unmanaged.read_text() == "Name=Other\n"
+
+
+if __name__ == "__main__":
+    workspace = Path(__file__).resolve().parents[3] / "system-tools"
+    with tempfile.TemporaryDirectory(prefix="gooarchy-picker-") as directory:
+        scratch = Path(directory).resolve()
+        target = (workspace / os.environ.get("CARGO_TARGET_DIR", scratch / "target")).resolve()
+        subprocess.run(["cargo", "build", "--locked", "--target-dir", target, "-p", "gooarchy",
+                        "-p", "gooarchy-software"], cwd=workspace, check=True)
+        cli = target / "debug/gooarchy"
+        env = {"PATH": str(scratch), "HOME": str(scratch), "XDG_DATA_HOME": str(scratch), "LC_ALL": "C"}
+        package_picker(cli, env, scratch)
+        webapp_picker(cli, env, scratch)
+    print("PASS: package and web-app picker journeys")

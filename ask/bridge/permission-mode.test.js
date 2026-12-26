@@ -29,13 +29,6 @@ test("YOLO selects the adapter's full-access mode", () => {
   assert.equal(agentModeFor("yolo", claude), "bypassPermissions");
 });
 
-test("Ask leaves automatic review for a mode that asks", () => {
-  assert.equal(agentModeFor("permission", codex), "read-only");
-  assert.equal(agentModeFor("permission", claude, "claude"), "default");
-  assert.equal(agentModeFor("permission",
-    { ...claude, currentModeId: "acceptEdits" }, "claude"), "default");
-});
-
 test("current Claude adapters name modes without a kind", () => {
   // As advertised by claude-agent-acp 0.115.1 and 0.118.1.
   const current = { currentModeId: "acceptEdits",

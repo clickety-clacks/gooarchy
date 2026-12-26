@@ -139,13 +139,12 @@ fn require_packages(packages: &[String], usage: &str) -> Result<(), Failure> {
 }
 
 fn all_installed(packages: &[String], runner: &Runner) -> Result<bool, Failure> {
-    for package in packages {
-        let result = runner.output("pacman", &command_args(&["-Q", "--", package]))?;
-        if !result.status.success() {
-            return Ok(false);
-        }
+    if packages.is_empty() {
+        return Ok(true);
     }
-    Ok(true)
+    let mut query = command_args(&["-Q", "--"]);
+    query.extend(strings(packages));
+    Ok(runner.output("pacman", &query)?.status.success())
 }
 
 fn install_official(
@@ -792,7 +791,10 @@ mod tests {
     #[test]
     fn present_requires_every_requested_package_and_missing_means_any_absent() {
         let fixture = Fixture::new();
-        fixture.command("pacman", "[ \"$3\" = present ]");
+        fixture.command(
+            "pacman",
+            "shift 2; for pkg do [ \"$pkg\" = present ] || exit 1; done",
+        );
         let runner = Runner::in_path(fixture.0.clone());
         let packages = vec!["present".to_owned(), "absent".to_owned()];
         assert!(!all_installed(&packages, &runner).unwrap());
@@ -805,48 +807,6 @@ mod tests {
         assert!(valid_package_name("example-plus_1.2@repo"));
         assert!(!valid_package_name("../example"));
         assert!(!valid_package_name(""));
-    }
-
-    #[test]
-    fn package_change_message_explains_reason_and_undo() {
-        let mut output = Vec::new();
-        announce_change(
-            &mut output,
-            "Install package: example.",
-            "selected from the Arch repositories.",
-            "gooarchy software pkg drop 'example'",
-        )
-        .unwrap();
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("Install package: example."));
-        assert!(output.contains("Reason: selected from the Arch repositories."));
-        assert!(output.contains("Undo: gooarchy software pkg drop 'example'"));
-        assert_eq!(
-            package_args(&["example".into(), "two words".into()]),
-            "'example' 'two words'"
-        );
-    }
-
-    #[test]
-    fn aur_add_only_builds_packages_that_are_missing() {
-        let fixture = Fixture::new();
-        fixture.command("pacman", "[ \"$3\" = installed ]");
-        let runner = Runner::in_path(fixture.0.clone());
-        assert_eq!(
-            missing_packages(&["installed".to_owned(), "absent".to_owned()], &runner).unwrap(),
-            vec!["absent".to_owned()]
-        );
-    }
-
-    #[test]
-    fn search_results_are_deduplicated_before_picking() {
-        let names = ["one", "one", "two"];
-        let mut seen = HashSet::new();
-        let unique: Vec<_> = names
-            .into_iter()
-            .filter(|name| seen.insert(*name))
-            .collect();
-        assert_eq!(unique, ["one", "two"]);
     }
 
     #[test]

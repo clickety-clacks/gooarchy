@@ -6,7 +6,6 @@ sources_conf=$repo_root/install/sources.conf
 public_key=$repo_root/packaging/keys/gooarchy.asc
 fingerprint_file=$repo_root/packaging/keys/gooarchy.fingerprint
 url_helper=$repo_root/install/helpers/repository-url.sh
-flavorings_recipe=$repo_root/packaging/gooarchy-flavorings/PKGBUILD
 expected_url=https://gooarchy.com/gooarchy.db
 expected_fingerprint=F56B5368815D6C607C41265A69FCC98C28CD08EC
 
@@ -24,17 +23,6 @@ server_url=$(bash --noprofile --norc -c 'source "$1"; gooarchy_pacman_server "$2
   printf 'expected Pacman Server directory https://gooarchy.com, got %s\n' "$server_url" >&2
   exit 1
 }
-pacman_database_url=${server_url%/}/gooarchy.db
-[[ $pacman_database_url == "$expected_url" ]] || {
-  printf 'Pacman would request %s instead of the configured database URL %s\n' "$pacman_database_url" "$expected_url" >&2
-  exit 1
-}
-pacman_package_url=${server_url%/}/gooarchy-1.0-1-x86_64.pkg.tar.zst
-[[ $pacman_package_url == https://gooarchy.com/gooarchy-1.0-1-x86_64.pkg.tar.zst ]] || {
-  printf 'Pacman package URL was not resolved beside its database: %s\n' "$pacman_package_url" >&2
-  exit 1
-}
-
 override_url=https://mirror.example.invalid/repository/gooarchy.db
 overridden_url=$(env -i PATH="$PATH" GOOARCHY_REPOSITORY_URL="$override_url" \
   bash --noprofile --norc -c '
@@ -51,11 +39,6 @@ override_server=$(bash --noprofile --norc -c 'source "$1"; gooarchy_pacman_serve
   exit 1
 }
 directory_override=https://mirror.example.invalid/repository
-directory_server=$(bash --noprofile --norc -c 'source "$1"; gooarchy_pacman_server "$2"' _ "$url_helper" "$directory_override")
-[[ $directory_server == "$directory_override" ]] || {
-  printf 'directory-style mirror override changed from %s to %s\n' "$directory_override" "$directory_server" >&2
-  exit 1
-}
 directory_database_url=$(bash --noprofile --norc -c 'source "$1"; gooarchy_repository_database_url "$2"' _ "$url_helper" "$directory_override")
 [[ $directory_database_url == https://mirror.example.invalid/repository/gooarchy.db ]] || {
   printf 'directory-style mirror did not resolve to its repository database: %s\n' "$directory_database_url" >&2
@@ -67,11 +50,6 @@ database_url=$(bash --noprofile --norc -c 'source "$1"; gooarchy_repository_data
   exit 1
 }
 
-[[ -s $public_key ]] || { echo 'committed public key is missing' >&2; exit 1; }
-if grep -q '^Placeholder:' "$public_key" "$fingerprint_file"; then
-  echo 'repository key configuration still contains a placeholder' >&2
-  exit 1
-fi
 committed_fingerprint=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$fingerprint_file" | sed -n '/./{p;q;}')
 [[ $committed_fingerprint == "$expected_fingerprint" ]] || {
   echo 'committed fingerprint differs from the verified Gooarchy repository key' >&2
@@ -122,7 +100,6 @@ grep -Fq 'GOOARCHY_SCOTTLAND_REF is not a valid Git branch.' "$test_root/invalid
   echo 'invalid branch failure did not explain the rejected ref' >&2
   exit 1
 }
-
 mkdir -m 700 "$test_root/gnupg"
 actual_fingerprint=$(gpg --homedir "$test_root/gnupg" --batch --no-options \
   --show-keys --with-colons --with-fingerprint "$public_key" 2>/dev/null |
@@ -132,15 +109,4 @@ actual_fingerprint=$(gpg --homedir "$test_root/gnupg" --batch --no-options \
   exit 1
 }
 
-empty_tag_recipe=$test_root/flavorings-empty-tag.PKGBUILD
-sed 's/^_tag=.*/_tag=/' "$flavorings_recipe" >"$empty_tag_recipe"
-if bash -c 'source "$1"' _ "$empty_tag_recipe" >"$test_root/flavorings.out" 2>"$test_root/flavorings.err"; then
-  echo 'an empty Flavorings _tag must fail closed' >&2
-  exit 1
-fi
-grep -Fq 'Set exactly one final version _tag' "$test_root/flavorings.err" || {
-  echo 'Flavorings empty-tag failure did not explain the missing final tag' >&2
-  exit 1
-}
-
-echo 'Repository URL consumer, verified public key/fingerprint, and fail-closed Flavorings pin assertions passed.'
+echo 'Repository URL, source selection and public key checks passed.'

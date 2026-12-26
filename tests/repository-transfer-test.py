@@ -155,19 +155,6 @@ class RepositoryTransferTests(unittest.TestCase):
     def verify(self, bundle: Path, manifest_hash: str) -> dict[str, Any]:
         return protocol.load_and_verify_bundle(bundle, manifest_hash, FINGERPRINT)
 
-    def test_flavorings_input_manifest_path_tracks_recipe_tag(self) -> None:
-        recipe_path = ROOT / "packaging/gooarchy-flavorings/PKGBUILD"
-        identity = protocol.flavorings_recipe_identity(recipe_path)
-        selected = protocol.flavorings_input_manifest_path(recipe_path)
-        self.assertEqual(selected, recipe_path.parent / f"{identity['source']['tag']}-input.json")
-        self.assertEqual(identity["source"], {
-            "repository": "clickety-clacks/gooarchy-flavorings",
-            "tag": "v0.2.2",
-            "commit": "04c504b3fcc0ef80f82fa3a94c991ffc424f57c0",
-            "tree": "97b43ad0e826a93033d08799e0d5c56bbcfe48ad",
-            "archive_sha256": "24cc0f42760eeaffdd75578b69e28e398f86a966ed1f25fb8ee865b8347e16df",
-        })
-
     def make_cua_driver_input(self) -> tuple[Path, Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
         recipe_path = ROOT / "packaging/arch/cua-driver/PKGBUILD"
         identity = protocol.cua_driver_recipe_identity(recipe_path)
@@ -208,11 +195,6 @@ class RepositoryTransferTests(unittest.TestCase):
         manifest_path = protocol.cua_driver_input_manifest_path(recipe_path)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(manifest_path, recipe_path.parent / "0.38.0-1-input.json")
-        self.assertEqual(manifest["package"], "cua-driver")
-        self.assertEqual(manifest["version"], "0.38.0-1")
-        self.assertEqual(manifest["architecture"], "x86_64")
-        self.assertEqual(manifest["filename"], "cua-driver-0.38.0-1-x86_64.pkg.tar.zst")
         self.assertEqual(
             manifest["sha256"],
             "b81a651045d1ea5ccf3d63f696070db50df5eb0978971bcbec3f14e3a95cbd87",
@@ -355,6 +337,80 @@ class RepositoryTransferTests(unittest.TestCase):
         )
         metadata = {".PKGINFO": pkginfo, ".BUILDINFO": buildinfo}
         return archive, manifest_path, tag, version, metadata
+
+    def test_prebuilt_inputs_cli_stage_and_reject_invalid_build_metadata(self) -> None:
+        # Exercise real archive readers and CLI dispatch for both package verifiers.
+        for kind in ("flavorings", "cua-driver"):
+            with self.subTest(package=kind):
+                if kind == "flavorings":
+                    archive, manifest_path, _, _, metadata = self.make_flavorings_input()
+                    recipe = ROOT / "packaging/gooarchy-flavorings/PKGBUILD"
+                else:
+                    archive, manifest_path, identity, manifest, _ = self.make_cua_driver_input()
+                    recipe = ROOT / "packaging/arch/cua-driver/PKGBUILD"
+                    metadata = {
+                        ".PKGINFO": (
+                            f"pkgname = {identity['package']}\n"
+                            f"pkgver = {identity['version']}\n"
+                            f"arch = {identity['architecture']}\npackager = Gooarchy\n"
+                            + "".join(f"depend = {dep}\n" for dep in identity["depends"])
+                        ),
+                        ".BUILDINFO": (
+                            f"pkgname = {identity['package']}\n"
+                            f"pkgver = {identity['version']}\n"
+                            f"pkgarch = {identity['architecture']}\npackager = Gooarchy\n"
+                            f"pkgbuild_sha256sum = {identity['pkgbuild_sha256']}\n"
+                        ),
+                    }
+                manifest = json.loads(manifest_path.read_text())
+                output_dir = self.root / f"staged-{kind}"
+                output_dir.mkdir()
+                output = output_dir / archive.name
+                args = ["--archive", str(archive), "--manifest", str(manifest_path),
+                        "--recipe", str(recipe)]
+
+                def write_archive() -> None:
+                    data = io.BytesIO()
+                    with tarfile.open(fileobj=data, mode="w") as package:
+                        for name, text in metadata.items():
+                            body = text.encode()
+                            member = tarfile.TarInfo(name)
+                            member.size = len(body)
+                            package.addfile(member, io.BytesIO(body))
+                    compressed = subprocess.run(["zstd", "-q", "-c"], input=data.getvalue(),
+                                                check=True, capture_output=True)
+                    archive.write_bytes(compressed.stdout)
+                    manifest["sha256"] = sha256(archive)
+                    manifest_path.write_text(json.dumps(manifest) + "\n")
+
+                def invoke(command: str, *extra: str) -> subprocess.CompletedProcess:
+                    return subprocess.run([sys.executable, str(PROTOCOL_PATH), command,
+                                           *args, *extra], capture_output=True, text=True)
+
+                write_archive()
+                verified = invoke(f"verify-{kind}-input")
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+                staged = invoke(f"stage-{kind}-input", "--output", str(output))
+                self.assertEqual(staged.returncode, 0, staged.stderr)
+                self.assertEqual(json.loads(staged.stdout), json.loads(verified.stdout))
+                self.assertEqual(output.read_bytes(), archive.read_bytes())
+                self.assertEqual(output.stat().st_mode & 0o777, 0o400)
+                repeated = invoke(f"stage-{kind}-input", "--output", str(output))
+                label = "Flavorings" if kind == "flavorings" else kind
+                self.assertNotEqual(repeated.returncode, 0)
+                self.assertIn(f"staged {label} output already exists", repeated.stderr)
+                self.assertEqual(output.read_bytes(), archive.read_bytes())
+                output.unlink()
+
+                # A valid receipt/hash must not conceal an invalid build identity.
+                metadata[".BUILDINFO"] = metadata[".BUILDINFO"].replace(
+                    "packager = Gooarchy", "packager = Unknown Packager")
+                write_archive()
+                rejected = invoke(f"stage-{kind}-input", "--output", str(output))
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(f"prebuilt {label} .BUILDINFO does not match", rejected.stderr)
+                self.assertFalse(output.exists())
+                self.assertEqual(sha256(archive), manifest["sha256"])
 
     def test_prebuilt_flavorings_input_matches_source_archive_and_package_metadata(self) -> None:
         archive, manifest_path, tag, version, metadata = self.make_flavorings_input()

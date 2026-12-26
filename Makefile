@@ -15,6 +15,7 @@ check:
 	bash tests/repository-scottland-source-test.sh
 	bash tests/repository-strata-bootstrap-test.sh
 	bash tests/install-git-preflight-test.sh
+	bash tests/nvidia-recovery-test.sh
 
 .PHONY: setup
 setup:

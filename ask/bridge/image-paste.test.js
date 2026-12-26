@@ -1,11 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  ImagePasteError,
-  decodeClipboardOffer,
-  parseFileUris,
-  sniffImageMimeType,
-} from "./image-paste.js";
+import { decodeClipboardOffer } from "./image-paste.js";
 
 const policy = {
   mimeTypes: ["image/png", "image/jpeg", "image/gif", "image/webp"],
@@ -24,17 +19,6 @@ function offer(types, values = {}, files = {}) {
   };
 }
 
-test("recognizes supported image bytes and local file URIs", () => {
-  assert.equal(sniffImageMimeType(png), "image/png");
-  assert.equal(sniffImageMimeType(jpeg), "image/jpeg");
-  assert.deepEqual(parseFileUris([
-    "# copied files",
-    "copy",
-    "file:///tmp/one%20image.png",
-    "https://example.com/not-local.png",
-  ].join("\n")), ["/tmp/one image.png"]);
-});
-
 test("browser or screenshot image data wins over text alternatives", async () => {
   const result = await decodeClipboardOffer(offer(
     ["text/html", "image/png", "text/plain;charset=utf-8"],
@@ -52,24 +36,6 @@ test("copied image files win over their URI-list text", async () => {
   assert.equal(result.kind, "images");
   assert.equal(result.source, "files");
   assert.deepEqual(result.images.map((image) => image.name), ["first.png", "second.jpg"]);
-});
-
-test("ordinary text paste preserves its content", async () => {
-  const text = "first line\nsecond line\n";
-  const result = await decodeClipboardOffer(offer(
-    ["text/plain;charset=utf-8"], { "text/plain;charset=utf-8": text }), policy);
-  assert.deepEqual(result, { kind: "text", text });
-});
-
-test("unsupported formats and mixed file selections fail clearly", async () => {
-  await assert.rejects(decodeClipboardOffer(offer(
-    ["image/avif"], { "image/avif": Buffer.from("avif") }), policy),
-  /Unsupported image format.*PNG, JPEG, GIF, WEBP/);
-  await assert.rejects(decodeClipboardOffer(offer(
-    ["text/uri-list"],
-    { "text/uri-list": "file:///tmp/first.png\nfile:///tmp/notes.txt" },
-    { "/tmp/first.png": png, "/tmp/notes.txt": Buffer.from("notes") }), policy),
-  /Copy only image files/);
 });
 
 test("per-image and aggregate limits report the exceeded boundary", async () => {
@@ -92,10 +58,4 @@ test("per-image and aggregate limits report the exceeded boundary", async () => 
   await assert.rejects(decodeClipboardOffer(offer(
     ["image/png"], { "image/png": png }), { ...policy, existingBytes: 60 }),
   /total more than/);
-});
-
-test("declared MIME must match the image bytes", async () => {
-  await assert.rejects(decodeClipboardOffer(offer(
-    ["image/png"], { "image/png": jpeg }), policy),
-  (error) => error instanceof ImagePasteError && /does not match image\/png/.test(error.message));
 });

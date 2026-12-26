@@ -157,6 +157,7 @@ dependencies = [
 name = "gooarchy-source"
 version = "0.0.1"
 dependencies = [
+ "gooarchy-common",
  "scottland-source",
 ]
 

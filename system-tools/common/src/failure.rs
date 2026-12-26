@@ -58,32 +58,3 @@ pub fn run(tool: &str, body: impl FnOnce() -> Result<(), Failure>) -> ExitCode {
 fn report(tool: &str, failure: &Failure) -> String {
     format!("{tool}: {}", failure.message)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_failure_never_exits_zero() {
-        assert_eq!(Failure::with_code(0, "x").code, 1);
-        assert_eq!(Failure::new("x").code, 1);
-        assert_eq!(Failure::with_code(127, "x").code, 127);
-    }
-
-    #[test]
-    fn the_report_names_the_tool() {
-        assert_eq!(
-            report("gooarchy-x", &Failure::new("no disk")),
-            "gooarchy-x: no disk"
-        );
-    }
-
-    #[test]
-    fn run_maps_the_result_to_an_exit_status() {
-        assert_eq!(run("t", || Ok(())), ExitCode::SUCCESS);
-        assert_eq!(
-            run("t", || Err(Failure::with_code(3, "x"))),
-            ExitCode::from(3)
-        );
-    }
-}

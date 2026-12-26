@@ -24,17 +24,12 @@ input.on("line", (line) => {
   }
 });
 
-let shutdownPromise = null;
+let shuttingDown = false;
 function shutdown(exitCode = 0) {
-  if (shutdownPromise) return shutdownPromise;
-  let resolveShutdown;
-  shutdownPromise = new Promise((resolve) => { resolveShutdown = resolve; });
+  if (shuttingDown) return;
+  shuttingDown = true;
   input.close();
-  coordinator.close().finally(() => {
-    resolveShutdown();
-    process.exit(exitCode);
-  });
-  return shutdownPromise;
+  coordinator.close().finally(() => process.exit(exitCode));
 }
 process.stdout.on("error", (error) => {
   if (error.code === "EPIPE") { shutdown(0); return; }

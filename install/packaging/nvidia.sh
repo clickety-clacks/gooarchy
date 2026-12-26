@@ -16,9 +16,7 @@ declare -A NV_CONFIG_PROBE_MODULE_SET=()
 NV_CONFIG_PROBE_ERROR=
 declare -A NV_PACKAGE_HOOK_FAILURES=()
 NV_IMAGE_BACKUP_IMAGES=()
-NV_IMAGE_BACKUP_FILES=()
 NV_IMAGE_BACKUP_DIRS=()
-NV_IMAGE_BACKUP_PRESENT=()
 
 nvidia_fail() {
   report "$*"
@@ -705,35 +703,30 @@ nvidia_record_package_hook_errors() {
 }
 
 nvidia_record_invalid_preset_image_failures() {
-  local image detail kernel preset candidate matched recorded existing
+  local image detail kernel preset existing
+  local -A outputs=()
+  local -a owners=()
+  # Package hooks can change the presets. Attribute failures from the post-hook outputs.
+  for kernel in "${NV_KERNELS[@]}"; do
+    nvidia_collect_kernel_presets "$kernel"
+    for preset in "${NV_KERNEL_PRESETS[@]}"; do
+      nvidia_preset_images "$preset"
+      for image in "${NV_IMAGES[@]}"; do outputs["$kernel/$image"]=1; done
+    done
+  done
   while (($# >= 2)); do
     image=$1
     detail=$2
     shift 2
-    recorded=0
+    owners=()
     for kernel in "${NV_KERNELS[@]}"; do
-      nvidia_collect_kernel_presets "$kernel"
-      matched=0
-      for preset in "${NV_KERNEL_PRESETS[@]}"; do
-        nvidia_preset_images "$preset"
-        for candidate in "${NV_IMAGES[@]}"; do
-          if [[ $candidate == "$image" ]]; then
-            matched=1
-            break
-          fi
-        done
-        ((matched)) && break
-      done
-      if ((matched)); then
-        existing=${NV_PACKAGE_HOOK_FAILURES[$kernel]:-}
-        NV_PACKAGE_HOOK_FAILURES[$kernel]="${existing:+$existing; }Gooarchy found invalid post-transaction image $image: $detail"
-        recorded=1
-      fi
+      [[ ${outputs["$kernel/$image"]:-} ]] && owners+=("$kernel")
     done
-    if ((recorded == 0)); then
-      existing=${NV_PACKAGE_HOOK_FAILURES[unknown]:-}
-      NV_PACKAGE_HOOK_FAILURES[unknown]="${existing:+$existing; }Gooarchy found invalid post-transaction image $image: $detail"
-    fi
+    ((${#owners[@]})) || owners=(unknown)
+    for kernel in "${owners[@]}"; do
+      existing=${NV_PACKAGE_HOOK_FAILURES[$kernel]:-}
+      NV_PACKAGE_HOOK_FAILURES[$kernel]="${existing:+$existing; }Gooarchy found invalid post-transaction image $image: $detail"
+    done
   done
   return 0
 }
@@ -1033,14 +1026,12 @@ nvidia_discard_preset_image_backups() {
     sudo rm -rf -- "$backup_dir" || return 1
   done
   NV_IMAGE_BACKUP_IMAGES=()
-  NV_IMAGE_BACKUP_FILES=()
   NV_IMAGE_BACKUP_DIRS=()
-  NV_IMAGE_BACKUP_PRESENT=()
   return 0
 }
 
 nvidia_preserve_preset_images() {
-  local preset image parent backup_dir backup_file idx
+  local preset image parent backup_dir
   local -A seen=()
   local -a presets=()
   if ((${#NV_IMAGE_BACKUP_IMAGES[@]})); then return 1; fi
@@ -1062,33 +1053,27 @@ nvidia_preserve_preset_images() {
           nvidia_discard_preset_image_backups || true
           return 1
         }
-        backup_file=$backup_dir/${image##*/}
-        if ! sudo cp -a -- "$image" "$backup_file"; then
+        if ! sudo cp -a -- "$image" "$backup_dir/${image##*/}"; then
           sudo rm -rf -- "$backup_dir" || true
           nvidia_discard_preset_image_backups || true
           return 1
         fi
-        NV_IMAGE_BACKUP_FILES+=("$backup_file")
-        NV_IMAGE_BACKUP_DIRS+=("$backup_dir")
-        NV_IMAGE_BACKUP_PRESENT+=(1)
       else
-        NV_IMAGE_BACKUP_FILES+=("")
-        NV_IMAGE_BACKUP_DIRS+=("")
-        NV_IMAGE_BACKUP_PRESENT+=(0)
+        backup_dir=
       fi
+      NV_IMAGE_BACKUP_DIRS+=("$backup_dir")
     done
   done
   return 0
 }
 
 nvidia_restore_preset_images() {
-  local idx image backup_file backup_dir failed=0
+  local idx image backup_dir failed=0
   for idx in "${!NV_IMAGE_BACKUP_IMAGES[@]}"; do
     image=${NV_IMAGE_BACKUP_IMAGES[$idx]}
-    if [[ ${NV_IMAGE_BACKUP_PRESENT[$idx]} == 1 ]]; then
-      backup_file=${NV_IMAGE_BACKUP_FILES[$idx]}
-      backup_dir=${NV_IMAGE_BACKUP_DIRS[$idx]}
-      if ! sudo mv -f -- "$backup_file" "$image"; then failed=1; continue; fi
+    backup_dir=${NV_IMAGE_BACKUP_DIRS[$idx]}
+    if [[ -n $backup_dir ]]; then
+      if ! sudo mv -f -- "$backup_dir/${image##*/}" "$image"; then failed=1; continue; fi
       [[ -d $backup_dir ]] || failed=1
     elif sudo test -e "$image" || sudo test -L "$image"; then
       sudo rm -f -- "$image" || failed=1
@@ -1101,9 +1086,8 @@ nvidia_restore_preset_images() {
 nvidia_regenerate_kernel_images() {
   local kernel=$1 context=${2:-} only_preset=${3:-} expected=${4:-${NV_DRIVER_MODULE_VERSION:-unknown}} requested
   local preset status output preset_wrapper entry failed_by_test uncovered=0 image idx
-  local -a presets=() entries=() requested_entries=()
+  local -a presets=() entries=() requested_entries=("${@:5}")
   local -A requested_seen=()
-  if (($# > 4)); then requested_entries=("${@:5}"); fi
   if [[ -n $only_preset ]]; then
     presets=("$only_preset")
   else
@@ -1123,7 +1107,6 @@ nvidia_regenerate_kernel_images() {
     if ((${#requested_entries[@]})); then
       [[ -n $only_preset ]] || { nvidia_report "selected-entry regeneration requires one named preset."; return 98; }
       local -A active_entries=()
-      local -a selected_entries=()
       for entry in "${entries[@]}"; do active_entries[$entry]=1; done
       for requested in "${requested_entries[@]}"; do
         [[ ${active_entries[$requested]:-} ]] || {
@@ -1135,9 +1118,8 @@ nvidia_regenerate_kernel_images() {
           return 98
         }
         requested_seen[$requested]=1
-        selected_entries+=("$requested")
       done
-      entries=("${selected_entries[@]}")
+      entries=("${requested_entries[@]}")
     fi
     nvidia_preserve_preset_images "$preset" || {
       nvidia_report "could not preserve the active images in ${preset##*/} before regeneration."
@@ -1670,10 +1652,20 @@ nvidia_report_partial_failure_if_present() {
   fi
 }
 
+# Both repair paths collect work before changing any image. The caller owns the ordered
+# presets and their space-separated lists of validated, whitespace-free entry names.
+nvidia_queue_regeneration_entry() {
+  local preset=$1 entry=$2 key="$1|$2"
+  [[ ! ${regenerate_entry_seen[$key]:-} ]] || return 0
+  regenerate_entry_seen[$key]=1
+  if [[ -z ${regenerate_entry_list[$preset]:-} ]]; then regenerate_presets+=("$preset"); fi
+  regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
+}
+
 nvidia_ensure_uncovered_images() {
-  local kernel=$1 reason=$2 preset image config preset_early_kms r11_preset needs_regeneration=0 idx entry entry_key selected_entry_text
+  local kernel=$1 reason=$2 preset image config preset_early_kms r11_preset idx entry
   local -a regenerate_presets=() selected_entries=()
-  local -A regenerate_seen=() regenerate_entry_seen=() regenerate_entry_list=()
+  local -A regenerate_entry_list=() regenerate_entry_seen=()
   nvidia_collect_kernel_presets "$kernel"
   if ((${#NV_KERNEL_PRESETS[@]} == 0)); then
     NV_USER_PARTIAL=0
@@ -1704,46 +1696,26 @@ nvidia_ensure_uncovered_images() {
           nvidia_report_partial_failure_if_present "$kernel" "$NV_DRIVER_MODULE_VERSION" "$reason; image $image is absent or cannot be listed"
           return 1
         fi
-        needs_regeneration=1
-        if [[ ! ${regenerate_seen[$preset]:-} ]]; then
-          regenerate_seen[$preset]=1
-          regenerate_presets+=("$preset")
-        fi
-        entry_key="$preset|$entry"
-        if [[ ! ${regenerate_entry_seen[$entry_key]:-} ]]; then
-          regenerate_entry_seen[$entry_key]=1
-          regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
-        fi
+        nvidia_queue_regeneration_entry "$preset" "$entry"
         continue
       fi
       if ! nvidia_image_module_state "$image" "$NV_DRIVER_MODULE_VERSION"; then
-        needs_regeneration=1
         if ((r11_preset)); then
           nvidia_report "image $image for active ${entry} in ${preset##*/} uses $config and has an NVIDIA module version or firmware mismatch; the step left this direct-config image unchanged. Repair the user's preset image, then rerun."
           nvidia_report_partial_failure_if_present "$kernel" "$NV_DRIVER_MODULE_VERSION" "$reason; image $image has a version or firmware mismatch"
           return 1
         fi
-        if [[ ! ${regenerate_seen[$preset]:-} ]]; then
-          regenerate_seen[$preset]=1
-          regenerate_presets+=("$preset")
-        fi
-        entry_key="$preset|$entry"
-        if [[ ! ${regenerate_entry_seen[$entry_key]:-} ]]; then
-          regenerate_entry_seen[$entry_key]=1
-          regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
-        fi
+        nvidia_queue_regeneration_entry "$preset" "$entry"
       fi
     done
   done
-  if ((needs_regeneration)); then
+  if ((${#regenerate_presets[@]})); then
     command -v mkinitcpio >/dev/null 2>&1 || {
       nvidia_report "uncovered kernel $kernel needs regenerated NVIDIA images, but mkinitcpio is unavailable; the user configuration and images were left unchanged."
       return 1
     }
     for preset in "${regenerate_presets[@]}"; do
-      selected_entry_text=${regenerate_entry_list[$preset]:-}
-      selected_entries=()
-      read -r -a selected_entries <<<"$selected_entry_text"
+      read -r -a selected_entries <<<"${regenerate_entry_list[$preset]}"
       if ((${#selected_entries[@]} == 0)); then
         nvidia_report "no active preset entries were selected for uncovered-image repair in ${preset##*/}."
         return 1
@@ -2050,9 +2022,9 @@ nvidia_install() {
         nvidia_fail_if_package_hook_failed "$kernel"
         continue
       fi
-      local regenerate=0 preset_early_kms r11_preset entry_key selected_entry_text
+      local preset_early_kms r11_preset
       local -a regenerate_presets=() selected_entries=()
-      local -A regenerate_seen=() regenerate_entry_seen=() regenerate_entry_list=()
+      local -A regenerate_entry_list=() regenerate_entry_seen=()
       for preset in "${NV_KERNEL_PRESETS[@]}"; do
         nvidia_preset_images "$preset"
         if ((${#NV_IMAGES[@]} == 0)) || ((NV_IMAGES_UNRESOLVED)); then
@@ -2079,16 +2051,7 @@ nvidia_install() {
               nvidia_fail_if_package_hook_failed "$kernel"
               nvidia_fail "image $image for active ${entry} entry in ${preset##*/} is absent or cannot be listed; its direct configuration $config bypasses Gooarchy's drop-in and the step did not regenerate it. Repair the user's preset image, then rerun."
             fi
-            regenerate=1
-            if [[ ! ${regenerate_seen[$preset]:-} ]]; then
-              regenerate_seen[$preset]=1
-              regenerate_presets+=("$preset")
-            fi
-            entry_key="$preset|$entry"
-            if [[ ! ${regenerate_entry_seen[$entry_key]:-} ]]; then
-              regenerate_entry_seen[$entry_key]=1
-              regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
-            fi
+            nvidia_queue_regeneration_entry "$preset" "$entry"
             continue
           fi
           if ! nvidia_image_module_state "$image" "$expected"; then
@@ -2096,35 +2059,15 @@ nvidia_install() {
               nvidia_fail_if_package_hook_failed "$kernel"
               nvidia_fail "image $image for active ${entry} entry in ${preset##*/} has an NVIDIA module version or firmware mismatch; its direct configuration $config bypasses Gooarchy's drop-in and the step did not regenerate it. Repair the user's preset image, then rerun."
             fi
-            regenerate=1
-            if [[ ! ${regenerate_seen[$preset]:-} ]]; then
-              regenerate_seen[$preset]=1
-              regenerate_presets+=("$preset")
-            fi
-            entry_key="$preset|$entry"
-            if [[ ! ${regenerate_entry_seen[$entry_key]:-} ]]; then
-              regenerate_entry_seen[$entry_key]=1
-              regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
-            fi
+            nvidia_queue_regeneration_entry "$preset" "$entry"
           elif ((preset_early_kms)) && ((NV_IMAGE_HAS_ALL == 0)); then
-            regenerate=1
-            if [[ ! ${regenerate_seen[$preset]:-} ]]; then
-              regenerate_seen[$preset]=1
-              regenerate_presets+=("$preset")
-            fi
-            entry_key="$preset|$entry"
-            if [[ ! ${regenerate_entry_seen[$entry_key]:-} ]]; then
-              regenerate_entry_seen[$entry_key]=1
-              regenerate_entry_list[$preset]+="${regenerate_entry_list[$preset]:+ }$entry"
-            fi
+            nvidia_queue_regeneration_entry "$preset" "$entry"
           fi
         done
       done
-      if ((regenerate)); then
+      if ((${#regenerate_presets[@]})); then
         for preset in "${regenerate_presets[@]}"; do
-          selected_entry_text=${regenerate_entry_list[$preset]:-}
-          selected_entries=()
-          read -r -a selected_entries <<<"$selected_entry_text"
+          read -r -a selected_entries <<<"${regenerate_entry_list[$preset]}"
           if ((${#selected_entries[@]} == 0)); then
             nvidia_fail "no active preset entries were selected for early-KMS regeneration in ${preset##*/}."
           fi
