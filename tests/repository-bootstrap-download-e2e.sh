@@ -94,6 +94,7 @@ SigLevel = Never
 Server = file://$dir/extra
 CONF
   rm -rf /tmp/gooarchy-repository-package.*
+  installed_before=$(pacman -Q)
 }
 
 publish() {
@@ -128,7 +129,7 @@ check_untouched() {
   [[ $(sha256sum "$dir/cache/e2e-unrelated-1-1-any.pkg.tar" 2>/dev/null) == "$cache_before" ]] ||
     fail 'an existing archive in pacman cache changed'
   ! compgen -G '/tmp/gooarchy-repository-package.*' >/dev/null || fail 'a temporary package cache was left behind'
-  [[ -z $(pacman -Qq 2>/dev/null | grep -E '^(gooarchy|e2e-|wayfire|scottland)') ]] || fail 'a package was installed'
+  [[ $(pacman -Q) == "$installed_before" ]] || fail 'installed packages changed'
 }
 cached() { [[ -s $dir/cache/$1 ]]; }
 closure='gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar e2e-payload-1-1-any.pkg.tar e2e-payload-lib-1-1-any.pkg.tar'
@@ -171,18 +172,34 @@ grep -Eiq 'signature|PGP' "$dir/run.log" || fail 'pacman did not report the sign
 check_untouched
 echo "PASS [$scenario]: refused the gooarchy archive with a bad signature before reading build-info"
 
-# Journey 3: a dependency archive the server no longer has stops the step at the download.
-new_scenario missing-archive strata-bin gooarchy-flavorings e2e-payload
-publish
-rm -f "$dir/extra/e2e-payload-lib-1-1-any.pkg.tar"
-run_step
-[[ $status == 1 ]] || fail "repository step exited $status, expected the failed download"
-grep -Fq "Gooarchy can't install here: the gooarchy package could not be downloaded from file://$dir/gooarchy/gooarchy.db; no package was installed or built." \
-  "$dir/run.log" || fail 'the download failure message is missing'
-! grep -Fq 'bsdtar -xOf' "$dir/sudo.log" || fail 'the step continued past the failed download'
-[[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
-check_untouched
-echo "PASS [$scenario]: stopped at the bootstrap download when a dependency archive could not be fetched"
+# Journey 3: an archive the server lacks stops the step at the bootstrap download with no package
+# change, and a rerun succeeds once the archive is back. Both a dependency archive listed in a valid
+# database and the gooarchy archive itself are checked.
+check_missing_archive() {
+  local archive=$1 repo=$2
+  new_scenario "missing-$archive" strata-bin gooarchy-flavorings e2e-payload
+  publish
+  mv "$dir/$repo/$archive-1-1-any.pkg.tar" "$root/held-$archive.pkg.tar"
+  run_step
+  [[ $status == 1 ]] || fail "repository step exited $status, expected the failed download"
+  grep -Fq "Gooarchy can't install here: the gooarchy package could not be downloaded from file://$dir/gooarchy/gooarchy.db; no package was installed or built." \
+    "$dir/run.log" || fail 'the download failure message is missing'
+  ! grep -Fq 'bsdtar -xOf' "$dir/sudo.log" || fail 'the step continued past the failed download'
+  [[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
+  check_untouched
+  echo "PASS [$scenario]: stopped at the bootstrap download with no package change"
+  mv "$root/held-$archive.pkg.tar" "$dir/$repo/$archive-1-1-any.pkg.tar"
+  : >"$dir/sudo.log"
+  run_step
+  [[ $status == 0 ]] || fail "rerun exited $status after the archive returned"
+  grep -Fxq "GOOARCHY_REPOSITORY_SOURCE_COMMIT=$source_commit" "$dir/state/repository-plan.sh" ||
+    fail 'the rerun did not record the build-info source commit'
+  for cached_archive in $closure; do cached "$cached_archive" || fail "the rerun did not cache $cached_archive"; done
+  check_untouched
+  echo "PASS [$scenario]: rerun succeeded after the archive returned and read source $source_commit"
+}
+check_missing_archive e2e-payload-lib extra
+check_missing_archive gooarchy gooarchy
 
 # Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
 new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
