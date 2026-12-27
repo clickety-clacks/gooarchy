@@ -939,9 +939,16 @@ cmd_rebuild_check() {
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-same.log" 2>&1 || status=$?
   d=$(plugin_state)
-  local reinstalled; reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log')
+  # grep -c prints 0 and exits 1 when nothing matches; only a status above 1 is a read error.
+  local reinstalled read_status=0
+  reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log || { s=$?; [ "$s" -eq 1 ] || exit "$s"; }') ||
+    read_status=$?
   ok=0
-  [[ $status == 0 && $reinstalled -gt 0 && $d == "$c" ]] && ok=1
+  if ((read_status)); then
+    reinstalled="unreadable (status $read_status)"
+  elif [[ $status == 0 && $reinstalled -gt 0 && $d == "$c" ]]; then
+    ok=1
+  fi
   hcheck "an identical rebuild is installed too (not skipped as already installed)" "$ok" \
     "pacman.log 'reinstalled scottland': $reinstalled; now: $d"
   guest 'pacman -Qi scottland | grep -E "^(Version|Depends On)"' | tee "$out/scottland-package.txt" >&2
@@ -1362,7 +1369,9 @@ case ${1:-all} in
     cmd_install_observation fresh-install || true
     cmd_install_rerun || true
     cmd_install_observation ordinary-rerun || true
-    cmd_rebuild_check
+    # Its checks are recorded as they run; an early exit is recorded too, and the later
+    # independent checks still run. summary keeps the overall exit nonzero on any failure.
+    cmd_rebuild_check || hcheck "the Scottland rebuild check ran to completion" 0 "exit $?"
     cmd_reboot
     cmd_check || true
     cmd_login_check || true
