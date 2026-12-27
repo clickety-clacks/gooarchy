@@ -919,6 +919,17 @@ sunlight_state() {
          else echo absent; fi'
 }
 
+# Who owns the Sunlight scheduler and its autostart hook, and whether it computes a June noon and
+# midnight in London as light and dark: "<package> <version> <noon> <midnight>", "missing" when
+# the hook or scheduler isn't installed, empty when the guest can't be read.
+sunlight_scheduler() {
+  guest 'h=/usr/lib/scottland/autostart.d/07-solar-theme s=/usr/lib/scottland/libexec/scottland-solar-theme
+         if [ -x "$h" ] && [ -x "$s" ] && grep -q scottland-solar-theme "$h"; then
+           printf "%s %s %s %s\n" "$(pacman -Qoq "$s")" "$(pacman -Qo "$s" | awk "{print \$NF}")" \
+             "$("$s" mode 2026-06-21T12:00:00+00:00 51.5 0 2>&1)" "$("$s" mode 2026-06-21T00:00:00+00:00 51.5 0 2>&1)"
+         else echo missing; fi'
+}
+
 cmd_rebuild_check() {
   # A branch rebuild (or one for another Wayfire) must still replace the installed plugin, and
   # the package version must say what was built.
@@ -926,7 +937,8 @@ cmd_rebuild_check() {
   local out; out=$(artifacts)
   local other=${GOOARCHY_VM_REBUILD_REF:-0.3}
   local other_kind=${GOOARCHY_VM_REBUILD_REF_KIND:-branch}
-  local a b c d other_commit default_version status=0 sa sb sc sd a_validated c_validated
+  local a b c d other_commit default_version status=0 sa sb sc sd a_validated c_validated ksb ksc
+  local owner owner_version noon midnight
   a=$(plugin_state)
   sa=$(sunlight_state)
   a_validated=$(guest 'pacman -Qi scottland | sed -n "s/^Validated By *: *//p"')
@@ -939,19 +951,18 @@ cmd_rebuild_check() {
     ${a#* } != "${b#* }" && $b == *g${other_commit:0:7}* ]] && ok=1
   hcheck "rebuilding Scottland from a branch pin replaces the installed plugin" "$ok" \
     "A: $a; B: $b; branch resolved to $other_commit"
-  # Sunlight requires its exact core: a pin that builds it installs it at the core's version; a
-  # pin without one (0.3) removes the installed copy and says so.
+  # The branch build's payload carries Sunlight (0.3's core installs the scheduler itself; later
+  # pins build a matching scottland-sunlight), so the scheduler must come from that build and work.
+  # A signed Sunlight left installed for the old core would be a broken pair.
   sb=$(sunlight_state)
+  ksb=$(sunlight_scheduler)
   ok=0
-  if [[ -n $sa && -n $b && -n $sb ]]; then
-    if [[ $sb == absent ]]; then
-      [[ $sa == absent ]] || grep -q 'Removed scottland-sunlight' "$out/rebuild-b.log" && ok=1
-    elif [[ ${sb%%|*} == "${b%% *}" ]]; then
-      ok=1
-    fi
-  fi
-  hcheck "the branch build leaves Sunlight matched to its core or removed and reported" "$ok" \
-    "before: $sa; after: $sb; core: ${b%% *}"
+  read -r owner owner_version noon midnight <<<"$ksb"
+  [[ $status == 0 && -n $b && -n $sb && ( $sb == absent || ${sb%%|*} == "${b%% *}" ) &&
+    ${owner:-} == scottland* && ${owner_version:-} == "${b%% *}" &&
+    ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
+  hcheck "the branch build installs its own working Sunlight scheduler" "$ok" \
+    "scheduler: $ksb; scottland-sunlight before: $sa, after: $sb; core: ${b%% *}"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
@@ -966,10 +977,14 @@ cmd_rebuild_check() {
   [[ $status == 0 && -n $a && $c == "$a" && $c_validated == *Signature* ]] && ok=1
   hcheck "the signed default pin comes back exactly as first installed" "$ok" \
     "first: $a ($a_validated); now: $c ($c_validated)"
+  ksc=$(sunlight_scheduler)
   ok=0
-  [[ -n $sa && $sc == "$sa" && ( $sa == absent || $sc == *Signature* ) ]] && ok=1
-  hcheck "Sunlight comes back as the signed repository copy first installed" "$ok" \
-    "first: $sa; now: $sc"
+  read -r owner owner_version noon midnight <<<"$ksc"
+  [[ -n $sa && $sc == "$sa" && ( $sa == absent || ( $sc == *Signature* &&
+    ${owner:-} == scottland-sunlight && ${owner_version:-} == "${sa%%|*}" ) ) &&
+    ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
+  hcheck "Sunlight comes back as the signed repository copy first installed, and works" "$ok" \
+    "first: $sa; now: $sc; scheduler: $ksc"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-same.log" 2>&1 || status=$?
   d=$(plugin_state)
