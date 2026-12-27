@@ -982,8 +982,8 @@ cmd_rebuild_check() {
     "core: ${b%% *}; scottland-sunlight before: $sa, after: $sb; hook: $hook_owner; scheduler: $scheduler_owner; core lists Sunlight files: $core_lists; companion depends: $sunlight_depends; scheduler/source sha256: $scheduler_sums; source HEAD: $source_head; mode noon/midnight: ${noon:-} ${midnight:-}"
   # gooarchy update on the branch pin: the Arch upgrade must leave the local Sunlight with its
   # core (the repository's newer signed Sunlight is not swapped in), and the installed core's
-  # recovery archive must be preserved from the staged recipe build directory, where the only
-  # copy is. Restoring after a failed rebuild needs a Wayfire change and isn't exercised here.
+  # recovery archive must be preserved from the staged recipe build directory, which must hold the only
+  # copy before the update. Restoring after a failed rebuild needs a Wayfire change and isn't exercised here.
   local wf_before wf_after bu su update_status=0 archive_where recovery_sha recipe_sha log_lines
   wf_before=$(guest 'pacman -Q wayfire | cut -d" " -f2')
   archive_where=$(guest "v=${b%% *}; for d in \$(pacman-conf CacheDir) ~/.cache/gooarchy/update-recovery \
@@ -1008,7 +1008,9 @@ cmd_rebuild_check() {
   if [[ $update_status == 0 && -n $wf_before && -n $b && -n $bu && -n $su && -n $sb ]] &&
     grep -q 'Gooarchy update completed' "$out/update-local.log" &&
     ! grep -qE '(upgraded|installed|removed) scottland-sunlight ' "$out/update-local-pacman.log" &&
-    [[ $archive_where == *"build/scottland-recipe=1 "* && $recovery_sha =~ ^[[:xdigit:]]{64}$ &&
+    [[ $archive_where == *"build/scottland-recipe=1 "* &&
+      $(grep -oE '=[1-9][0-9]*' <<<"$archive_where" | wc -l) -eq 1 &&
+      $recovery_sha =~ ^[[:xdigit:]]{64}$ &&
       $recovery_sha == "$recipe_sha" ]]; then
     if [[ $wf_after == "$wf_before" ]]; then
       [[ $bu == "$b" && $su == "$sb" ]] && ok=1
