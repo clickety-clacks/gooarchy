@@ -139,7 +139,7 @@ pub fn run_update(
         output,
         "{}",
         if local_source.is_some() {
-            "Reason: preserve the installed Wayfire and Scottland archives, update Arch packages, then rebuild Scottland from its configured local source pin. If the update or rebuild fails, restore the prior pair."
+            "Reason: preserve the installed Wayfire and Scottland archives (with Scottland's Sunlight companion when installed), update Arch packages, then rebuild Scottland from its configured local source pin. If the update or rebuild fails, restore the prior packages."
         } else {
             "Reason: apply the current package updates and rebuild foreign Git packages against the updated system."
         }
@@ -180,14 +180,24 @@ pub fn run_update(
     let aur_argument = if let Some((source, archives)) = recovery {
         update_local_desktop(
             || {
-                pacman(headless, &["-Syu", "--nodeps", "--ignore", "scottland"])?;
+                pacman(
+                    headless,
+                    &[
+                        "-Syu",
+                        "--nodeps",
+                        "--ignore",
+                        "scottland",
+                        "--ignore",
+                        "scottland-sunlight",
+                    ],
+                )?;
                 let changed = wayfire_changed()?;
                 if changed {
                     rebuild_local_scottland(&source)?;
                 }
                 Ok(changed)
             },
-            || restore_desktop_packages(&archives, &before, headless),
+            || restore_desktop_packages(&archives, headless),
         )?;
         Some("--local-scottland")
     } else {
@@ -526,7 +536,7 @@ fn update_local_desktop(
         Ok(changed) => Ok(changed),
         Err(error) => match restore() {
             Ok(()) => Err(Failure::new(format!(
-                "{error}; restored the previous Wayfire and Scottland packages. The desktop was left on the working versions; the rest of the update was stopped."
+                "{error}; restored the previous Wayfire and Scottland packages (with Sunlight when it was installed). The desktop was left on the working versions; the rest of the update was stopped."
             ))),
             Err(recovery) => Err(Failure::new(format!(
                 "{error}; restoring the previous desktop packages also failed: {recovery}. Do not log out or restart until the saved packages have been restored."
@@ -535,7 +545,9 @@ fn update_local_desktop(
     }
 }
 
-fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure> {
+// Each saved archive with the version it must restore. Scottland's Sunlight
+// companion requires the exact Scottland version, so it travels with the core when installed.
+fn preserve_desktop_packages(before: &Versions) -> Result<Vec<(PathBuf, String)>, Failure> {
     let cache_dirs = Command::new("pacman-conf")
         .arg("CacheDir")
         .output()
@@ -553,6 +565,8 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
     let saved = cache.join("update-recovery");
     directories.push(saved.clone());
     directories.push(cache.join("build/scottland/packaging/arch"));
+    directories.push(cache.join("build/scottland-recipe"));
+    let [sunlight] = package_versions(["scottland-sunlight"])?;
     let mut archives = Vec::new();
     for (package, version) in [
         ("wayfire", &before.wayfire),
@@ -563,19 +577,25 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
                 "cannot preserve {package}: it is not installed; no packages changed"
             ))
         })?;
-        archives.push(find_archive(&directories, package, version)?);
+        archives.push((find_archive(&directories, package, version)?, version.clone()));
+    }
+    if let Some(version) = sunlight {
+        archives.push((
+            find_archive(&directories, "scottland-sunlight", &version)?,
+            version,
+        ));
     }
     fs::create_dir_all(&saved)?;
     archives
         .into_iter()
-        .map(|archive| {
+        .map(|(archive, version)| {
             let destination = saved.join(
                 archive
                     .file_name()
                     .ok_or_else(|| Failure::new("invalid package archive path"))?,
             );
             if archive == destination {
-                return Ok(destination);
+                return Ok((destination, version));
             }
             fs::copy(&archive, &destination)?;
             let signature = PathBuf::from(format!("{}.sig", archive.display()));
@@ -585,7 +605,7 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
                     PathBuf::from(format!("{}.sig", destination.display())),
                 )?;
             }
-            Ok(destination)
+            Ok((destination, version))
         })
         .collect()
 }
@@ -629,23 +649,31 @@ fn find_archive(directories: &[PathBuf], package: &str, version: &str) -> Result
 }
 
 fn restore_desktop_packages(
-    archives: &[PathBuf],
-    before: &Versions,
+    archives: &[(PathBuf, String)],
     headless: bool,
 ) -> Result<(), Failure> {
     let paths: Vec<String> = archives
         .iter()
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(|(path, _)| path.to_string_lossy().into_owned())
         .collect();
     let mut args = vec!["-U", "--noconfirm", "--"];
     args.extend(paths.iter().map(String::as_str));
     pacman(headless, &args).map_err(|error| {
         Failure::new(format!("{error}; recovery archives: {}", paths.join(", ")))
     })?;
-    let [wayfire, scottland] = package_versions(["wayfire", "scottland"])?;
-    if wayfire != before.wayfire || scottland != before.scottland {
+    // Saved in order: Wayfire, Scottland, then Sunlight when it was installed.
+    let installed: Vec<Option<String>> = if archives.len() == 3 {
+        package_versions(["wayfire", "scottland", "scottland-sunlight"])?.into()
+    } else {
+        package_versions(["wayfire", "scottland"])?.into()
+    };
+    if installed
+        .iter()
+        .zip(archives)
+        .any(|(installed, (_, saved))| installed.as_ref() != Some(saved))
+    {
         return Err(Failure::new(format!(
-            "installed versions do not match the saved pair; recovery archives: {}",
+            "installed versions do not match the saved packages; recovery archives: {}",
             paths.join(", ")
         )));
     }

@@ -10,8 +10,12 @@ if ((GOOARCHY_REPLACE_SCOTTLAND)); then
   repo_cache=$(mktemp -d /tmp/gooarchy-repository-package.XXXXXX)
   chmod 755 "$repo_cache"
   trap 'sudo rm -rf -- "$repo_cache"' EXIT
-  download_repository_packages "$repo_cache" \
-    "gooarchy/scottland=$GOOARCHY_REPOSITORY_SCOTTLAND_VERSION"
+  targets=("gooarchy/scottland=$GOOARCHY_REPOSITORY_SCOTTLAND_VERSION")
+  # A local build installs its own Sunlight, which requires that exact core; replace them together.
+  if [[ -n $GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET ]] && pacman -Q scottland-sunlight >/dev/null 2>&1; then
+    targets+=("gooarchy/scottland-sunlight=$GOOARCHY_REPOSITORY_SCOTTLAND_VERSION")
+  fi
+  download_repository_packages "$repo_cache" "${targets[@]}"
   sudo pacman -U --asdeps --noconfirm "${REPOSITORY_PACKAGE_ARCHIVES[@]}"
   sudo pacman -D --asdeps scottland
   recovery="restore the previous scottland package from the local pacman cache if available"
