@@ -84,8 +84,8 @@ for i in "${!install_dirs[@]}"; do
   fi
 
   recipe=$root/$scenario/build/strata-bin
-  [[ $(git -C "$recipe" rev-parse HEAD) == "$GOOARCHY_STRATA_REF" ]] || fail "the recipe is not at the pin"
-  [[ $(git -C "$recipe" remote get-url origin) == "$GOOARCHY_STRATA_AUR" ]] || fail "the recipe is not from the AUR"
+  [[ $(sudo -u "$builder" git -C "$recipe" rev-parse HEAD) == "$GOOARCHY_STRATA_REF" ]] || fail "the recipe is not at the pin"
+  [[ $(sudo -u "$builder" git -C "$recipe" remote get-url origin) == "$GOOARCHY_STRATA_AUR" ]] || fail "the recipe is not from the AUR"
   pinned=$(sed -n 's/^pkgver=//p' "$recipe/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "$recipe/PKGBUILD")
   grep -qx "strata-bin $pinned dependency" "$evidence/$scenario-added.txt" ||
     fail "strata-bin $pinned was not installed as a dependency"
