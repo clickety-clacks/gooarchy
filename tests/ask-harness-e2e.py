@@ -650,8 +650,10 @@ createInterface({input: process.stdin}).on('line', line => {
     def launcher_instances(self):
         output = subprocess.check_output(["qs", "-p", self.app, "list", "--json"],
                                          env=self.env, timeout=WAIT)
-        # Quickshell prints nothing, not an empty list, once no instance remains.
-        return [instance["id"] for instance in json.loads(output)] if output.strip() else []
+        # Quickshell 0.3 prints this message, not an empty JSON list, once no instance remains.
+        if b"No running instances" in output:
+            return []
+        return [instance["id"] for instance in json.loads(output)]
 
     def stop_launcher(self):
         # The production launcher daemonizes. Target only this private instance.
