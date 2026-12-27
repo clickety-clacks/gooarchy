@@ -231,23 +231,52 @@ new_scenario later-step gooarchy-flavorings e2e-payload
 publish
 run_step
 [[ $status == 0 ]] || fail "repository step exited $status"
-step_cache=$(mktemp -d)
-chmod 755 "$step_cache"
-status=0
-(
-  export E2E_DIR=$dir PATH=$dir/bin:$PATH
-  bash -eE -o pipefail -c 'source "$1/helpers/repository.sh"
-    download_repository_packages "$2" gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
-    printf "%s\n" "${REPOSITORY_PACKAGE_ARCHIVES[@]}"' bash "$GOOARCHY_INSTALL" "$step_cache"
-) </dev/null >"$dir/run.log" 2>&1 || status=$?
+# later_step_download PACMAN_U_ARGS TARGETS... runs a later step's repository download with its
+# own temporary cache, then, when PACMAN_U_ARGS is set, installs the selected archives with it.
+later_step_download() {
+  local install_args=$1 step_cache
+  shift
+  step_cache=$(mktemp -d)
+  chmod 755 "$step_cache"
+  status=0
+  (
+    export E2E_DIR=$dir PATH=$dir/bin:$PATH
+    bash -eE -o pipefail -c 'source "$1/helpers/repository.sh"
+      download_repository_packages "$2" "${@:4}"
+      printf "selected %s\n" "${REPOSITORY_PACKAGE_ARCHIVES[@]}"
+      [[ -z $3 ]] || sudo pacman -U $3 --noconfirm "${REPOSITORY_PACKAGE_ARCHIVES[@]}"' \
+      bash "$GOOARCHY_INSTALL" "$step_cache" "$install_args" "$@"
+  ) </dev/null >"$dir/run.log" 2>&1 || status=$?
+  rm -rf -- "$step_cache"
+}
+check_selected() {
+  local archive selected
+  for archive; do
+    selected=$(sed -n "s|^selected \(.*/$archive\)\$|\1|p" "$dir/run.log") || true
+    [[ -n $selected ]] || fail "the later step did not select $archive"
+    cmp -s "$selected" "$dir/gooarchy/$archive" || fail "the later step selected a different $archive"
+  done
+}
+later_step_download '' gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
 [[ $status == 0 ]] || fail "the later step's repository download exited $status"
-for archive in gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar; do
-  selected=$(grep -E "/$archive\$" "$dir/run.log") || fail "the later step did not select $archive"
-  cmp -s "$selected" "$dir/gooarchy/$archive" || fail "the later step selected a different $archive"
-done
-rm -rf -- "$step_cache"
+check_selected gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar
 check_untouched
 echo "PASS [$scenario]: a later step's own --cachedir download selected the archives the bootstrap had cached"
+
+# Journey 6b: returning Scottland to its signed repository copy, as base.sh does, while that signed
+# archive and its signature are still in pacman's cache from an earlier install. The download needs
+# nothing new, and the step reinstalls the cached archive.
+pacman -S --noconfirm gooarchy/scottland >"$dir/reuse.log" 2>&1 || fail 'scottland could not be installed from the repository'
+cached scottland-9.9.9-1-any.pkg.tar && cached scottland-9.9.9-1-any.pkg.tar.sig ||
+  fail "pacman's cache does not hold the signed scottland pair"
+later_step_download --asdeps gooarchy/scottland=9.9.9-1
+[[ $status == 0 ]] || fail "the Scottland reinstall from the cached signed archive exited $status"
+check_selected scottland-9.9.9-1-any.pkg.tar
+grep -q 'reinstalling scottland' "$dir/run.log" || fail 'pacman did not reinstall scottland from the selected archive'
+[[ $(pacman -Q scottland) == 'scottland 9.9.9-1' ]] || fail 'scottland 9.9.9-1 is not installed after the reinstall'
+pacman -Rns --noconfirm scottland >>"$dir/reuse.log" 2>&1 || fail 'scottland could not be removed after the journey'
+check_untouched
+echo "PASS [$scenario]: reinstalled scottland from its signed archive already in pacman's cache"
 
 # Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
 new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
