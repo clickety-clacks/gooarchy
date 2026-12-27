@@ -1082,10 +1082,10 @@ cmd_no_toolchain() {
   head=$(guest 'git -C ~/gooarchy rev-parse HEAD')
   hcheck "the installed package is built from the checkout under test" "$([[ -n $head && $built == "$head" ]] && echo 1 || echo 0)" \
     "build-info: $built; checkout: $head"
-  local listing; listing=$(guest 'gooarchy' 2>&1) || true
+  local listing listing_status=0; listing=$(guest 'gooarchy' 2>&1) || listing_status=$?
   ok=0
-  grep -qx '  look' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
-  hcheck "gooarchy runs without a Rust toolchain" "$ok" "$(head -c 300 <<<"$listing")"
+  [[ $listing_status == 0 ]] && grep -qx '  look' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
+  hcheck "gooarchy runs without a Rust toolchain" "$ok" "exit $listing_status; $(head -c 300 <<<"$listing")"
 }
 
 cmd_reboot() {

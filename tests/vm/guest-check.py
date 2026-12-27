@@ -1341,17 +1341,24 @@ def main():
                     if line.startswith("  ") and "Tools:\n" in listing)
     check("gooarchy lists the installed tools", rc == 0 and bool(packaged) and listed == packaged
           and "look" in listed, f"listed {listed}; packaged {packaged}")
-    tools_dir = os.path.dirname(resolved)
-    direct = subprocess.run([f"{tools_dir}/gooarchy-look", "no-such-choice"], capture_output=True, text=True, timeout=20)
-    routed = subprocess.run(["gooarchy", "look", "no-such-choice"], capture_output=True, text=True, timeout=20)
+    def invoke(*command):
+        # A missing or unrunnable command is a failed check here, not the end of the guest checks.
+        try:
+            r = subprocess.run(command, capture_output=True, text=True, timeout=20)
+            return r.returncode, r.stdout, r.stderr
+        except (OSError, subprocess.SubprocessError) as error:
+            return None, "", f"({error})"
+
+    look = f"{os.path.dirname(resolved)}/gooarchy-look"
+    direct = invoke(look, "no-such-choice")
+    routed = invoke("gooarchy", "look", "no-such-choice")
     check("gooarchy look runs gooarchy-look with its arguments and exit status",
-          (routed.returncode, routed.stdout, routed.stderr) == (direct.returncode, direct.stdout, direct.stderr)
-          and direct.returncode != 0,
-          f"{routed.returncode} {routed.stderr.strip()[:100]}")
-    unknown = subprocess.run(["gooarchy", "loo"], capture_output=True, text=True, timeout=20)
+          direct[0] is not None and routed == direct and direct[0] != 0,
+          f"{routed[0]} {routed[2].strip()[:100]}; direct {look}: {direct[0]}")
+    unknown = invoke("gooarchy", "loo")
     check("an unknown gooarchy tool exits 127 and suggests the one meant",
-          unknown.returncode == 127 and "Did you mean: gooarchy look ?" in unknown.stderr,
-          f"{unknown.returncode} {unknown.stderr.strip()[:120]}")
+          unknown[0] == 127 and "Did you mean: gooarchy look ?" in unknown[2],
+          f"{unknown[0]} {unknown[2].strip()[:120]}")
     check("Omarchy's MIT notice ships with the system tools",
           "David Heinemeier Hansson" in run("cat", "/usr/share/licenses/gooarchy/LICENSE-omarchy"))
 
