@@ -474,7 +474,7 @@ class RepositoryTransferTests(unittest.TestCase):
                 archive, manifest_path, ROOT / "packaging/gooarchy-flavorings/PKGBUILD"
             )
         self.assertEqual(observed["source"]["tag"], tag)
-        self.assertEqual(observed["source"]["commit"], "04c504b3fcc0ef80f82fa3a94c991ffc424f57c0")
+        self.assertEqual(observed["source"]["commit"], "3184c8d6172499281969063da2ecb0aec0da50fc")
         self.assertEqual(observed["sha256"], sha256(archive))
         source = observed["source"]
         self.assertEqual(
@@ -495,7 +495,7 @@ class RepositoryTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match the current recipe"):
             protocol.verify_flavorings_input(archive, manifest_path, recipe_path)
 
-        manifest["source"]["tag"] = "v0.2.2"
+        manifest["source"]["tag"] = "v0.2.4"
         manifest["version"] = "not-the-current-version"
         manifest_path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "does not match the current recipe"):
