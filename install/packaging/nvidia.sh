@@ -170,6 +170,13 @@ nvidia_find_foreign_driver_packages() {
     fi
   done < <(pacman -Q)
 
+  # A differently named package that provides a known name (such as an nvidia-utils variant) is foreign.
+  for name in nvidia-utils nvidia-open-dkms nvidia-open nvidia-open-lts; do
+    info=$(pacman -Q "$name" 2>/dev/null) || continue
+    nvidia_is_known_package "${info%% *}" && continue
+    [[ " ${foreign[*]} " == *" ${info%% *} "* ]] || foreign+=("$info")
+  done
+
   # Also catch a differently named package that advertises the NVIDIA module provider.
   # pacman -Qi lists all installed package metadata in one read; continuation lines are kept
   # with the Provides field until the next field begins.
