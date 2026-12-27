@@ -99,11 +99,15 @@ nvidia_list() {
   done
 }
 
+# pacman -Q falls back to an installed package that provides the name, so accept only the exact package.
 nvidia_pacman_version() {
   local output
   output=$(pacman -Q "$1" 2>/dev/null) || return 1
+  [[ ${output%% *} == "$1" ]] || return 1
   printf '%s\n' "${output#* }"
 }
+
+nvidia_package_installed() { nvidia_pacman_version "$1" >/dev/null; }
 
 nvidia_sync_version() {
   local output
@@ -1347,7 +1351,7 @@ nvidia_repair_stale_baseline() {
 
   nvidia_kernel_module_state "$kernel" "$expected" || true
   if [[ -n $NV_KERNEL_ERROR ]] || ((!NV_KERNEL_HAS_ALL)); then
-    if pacman -Q nvidia-open-dkms >/dev/null 2>&1 && nvidia_kernel_has_headers "$kernel"; then
+    if nvidia_package_installed nvidia-open-dkms && nvidia_kernel_has_headers "$kernel"; then
       if nvidia_test_failure "dkms:$kernel"; then
         build_status=99
       else
@@ -1847,7 +1851,7 @@ nvidia_install() {
     return 0
   fi
   nvidia_check_repo_versions || return 0
-  if ((${#NV_EXISTING_PACKAGES[@]})) && ! pacman -Q nvidia-utils >/dev/null 2>&1; then
+  if ((${#NV_EXISTING_PACKAGES[@]})) && ! nvidia_package_installed nvidia-utils; then
     nvidia_report "left the existing NVIDIA driver unchanged because $(nvidia_list "${NV_EXISTING_VERSIONS[@]}") is installed without its matching nvidia-utils package. Repair that package set from Arch's repositories, then rerun."
     return 0
   fi
@@ -1898,14 +1902,14 @@ nvidia_install() {
   done
 
   [[ -n $installed_utils ]] || driver_targets+=("extra/nvidia-utils=$utils_version")
-  if ! pacman -Q nvidia-open-dkms >/dev/null 2>&1; then
+  if ! nvidia_package_installed nvidia-open-dkms; then
     driver_targets+=("extra/nvidia-open-dkms=$dkms_package_version")
   fi
-  if nvidia_test_failure "pacman:force-transaction" && pacman -Q nvidia-open-dkms >/dev/null 2>&1; then
+  if nvidia_test_failure "pacman:force-transaction" && nvidia_package_installed nvidia-open-dkms; then
     driver_targets+=("extra/nvidia-open-dkms=$dkms_package_version")
   fi
   for package in nvidia-open nvidia-open-lts; do
-    if pacman -Q "$package" >/dev/null 2>&1; then
+    if nvidia_package_installed "$package"; then
       has_prebuilt=1
       replacement_packages+=("$package")
     fi
@@ -1926,7 +1930,7 @@ nvidia_install() {
       pacman_args+=(--confirm)
       prompt_input=$(printf 'y\n%.0s' {1..8})
       if ! nvidia_run_pacman_transaction "${pacman_args[@]}" "${all_targets[@]}" <<<"$prompt_input"; then
-        if pacman -Q nvidia-open >/dev/null 2>&1 || pacman -Q nvidia-open-lts >/dev/null 2>&1; then
+        if nvidia_package_installed nvidia-open || nvidia_package_installed nvidia-open-lts; then
           nvidia_fail "could not replace ${replacement_packages[*]} with nvidia-open-dkms before pacman committed the transaction; the prebuilt driver is still installed and no intended NVIDIA change was committed. Rerun after resolving the pacman refusal."
         fi
         nvidia_fail "the NVIDIA package transaction failed after pacman had begun changing packages. The installed state is left as pacman reported; inspect the install log and rerun before booting another kernel. To undo the prebuilt replacement, run sudo pacman -S ${replacement_packages[*]}."
