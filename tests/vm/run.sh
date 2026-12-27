@@ -1084,7 +1084,7 @@ cmd_no_toolchain() {
     "build-info: $built; checkout: $head"
   local listing; listing=$(guest 'gooarchy' 2>&1) || true
   ok=0
-  grep -qx '  theme' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
+  grep -qx '  look' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
   hcheck "gooarchy runs without a Rust toolchain" "$ok" "$(head -c 300 <<<"$listing")"
 }
 

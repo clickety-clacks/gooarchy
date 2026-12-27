@@ -1320,22 +1320,37 @@ def main():
     check("calibration negative control rejects a desktop whose wallpaper is gone",
           calibration_region is not None and not looks_drawn(blank), str(calibration_region))
 
-    # The `gooarchy` front command (system-tools/), from the gooarchy package: it lists the
-    # gooarchy-* tools installed beside it and runs one with its arguments and exit status.
-    # gooarchy-theme with an argument it doesn't take only prints its usage.
-    owner = run("pacman", "-Qqo", "/usr/bin/gooarchy")
-    check("the gooarchy command is installed by the gooarchy package", owner == "gooarchy", owner)
+    # The `gooarchy` front command (system-tools/). The gooarchy package ships its Rust tools in
+    # /usr/lib/gooarchy/tools/base; its install hook runs `gooarchy-source adopt`, which builds the
+    # adopted copy under /var/lib/gooarchy/builds/<commit>/bin and puts /usr/bin/gooarchy on PATH.
+    # `gooarchy <tool>` runs gooarchy-<tool> from that directory with its arguments and exit
+    # status; alone it lists the tools there. gooarchy-theme is a separate command from
+    # gooarchy-flavorings, not one of these tools; `gooarchy look` is the theme tool.
+    base = "/usr/lib/gooarchy/tools/base"
+    owner = run("pacman", "-Qqo", f"{base}/gooarchy")
+    resolved = run("readlink", "-f", "/usr/bin/gooarchy")
+    commit = run("cat", "/usr/share/gooarchy/source/base.commit")
+    adopted = f"/var/lib/gooarchy/builds/{commit}/bin/gooarchy"
+    check("the gooarchy command is the gooarchy package's tool, adopted for the installed commit",
+          owner == "gooarchy" and bool(commit) and resolved == adopted and os.access(resolved, os.X_OK),
+          f"{base}/gooarchy owned by {owner}; /usr/bin/gooarchy -> {resolved}; base.commit {commit}")
+    packaged = sorted(name[len("gooarchy-"):] for name in (os.listdir(base) if os.path.isdir(base) else [])
+                      if name.startswith("gooarchy-"))
     rc, listing = run_rc("gooarchy")
-    check("gooarchy lists the installed tools", rc == 0 and "\n  theme\n" in f"{listing}\n"
-          and "\n  flavorings-apply" in listing, listing[-200:])
-    direct = subprocess.run(["gooarchy-theme", "no-such-choice"], capture_output=True, text=True, timeout=20)
-    routed = subprocess.run(["gooarchy", "theme", "no-such-choice"], capture_output=True, text=True, timeout=20)
-    check("gooarchy theme runs gooarchy-theme with its arguments and exit status",
-          (routed.returncode, routed.stderr) == (direct.returncode, direct.stderr) and direct.returncode == 2,
+    listed = sorted(line[2:] for line in listing.split("Tools:\n", 1)[-1].split("\n\n", 1)[0].splitlines()
+                    if line.startswith("  ") and "Tools:\n" in listing)
+    check("gooarchy lists the installed tools", rc == 0 and bool(packaged) and listed == packaged
+          and "look" in listed, f"listed {listed}; packaged {packaged}")
+    tools_dir = os.path.dirname(resolved)
+    direct = subprocess.run([f"{tools_dir}/gooarchy-look", "no-such-choice"], capture_output=True, text=True, timeout=20)
+    routed = subprocess.run(["gooarchy", "look", "no-such-choice"], capture_output=True, text=True, timeout=20)
+    check("gooarchy look runs gooarchy-look with its arguments and exit status",
+          (routed.returncode, routed.stdout, routed.stderr) == (direct.returncode, direct.stdout, direct.stderr)
+          and direct.returncode != 0,
           f"{routed.returncode} {routed.stderr.strip()[:100]}")
-    unknown = subprocess.run(["gooarchy", "them"], capture_output=True, text=True, timeout=20)
+    unknown = subprocess.run(["gooarchy", "loo"], capture_output=True, text=True, timeout=20)
     check("an unknown gooarchy tool exits 127 and suggests the one meant",
-          unknown.returncode == 127 and "Did you mean: gooarchy theme ?" in unknown.stderr,
+          unknown.returncode == 127 and "Did you mean: gooarchy look ?" in unknown.stderr,
           f"{unknown.returncode} {unknown.stderr.strip()[:120]}")
     check("Omarchy's MIT notice ships with the system tools",
           "David Heinemeier Hansson" in run("cat", "/usr/share/licenses/gooarchy/LICENSE-omarchy"))
