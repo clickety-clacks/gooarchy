@@ -88,9 +88,10 @@ run_step() {
     source "$GOOARCHY_INSTALL/packaging/nvidia.sh"
     GOOARCHY_TEST_NVIDIA_DEVICES=$supported
     nvidia_collect_kernels() { NV_KERNELS=(); NV_PKGBASE=(); }
-    nvidia_set_early_kms_config() { printf 'early KMS setup for module %s\n' "$1" >>"$dir/setup.log"; }
+    nvidia_set_early_kms_config() {
+      printf 'early KMS setup for module %s\nreplacement packages: %s\n' "$1" "${NV_REPLACED_PACKAGES[*]:-}" >>"$dir/setup.log"
+    }
     nvidia_install
-    printf 'replacement packages: %s\n' "${NV_REPLACED_PACKAGES[*]:-}" >>"$dir/setup.log"
   ) >"$dir/run.log" 2>&1 || status=$?
 }
 
