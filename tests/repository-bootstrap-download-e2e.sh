@@ -223,6 +223,32 @@ grep -Fxq "GOOARCHY_REPOSITORY_SOURCE_COMMIT=$source_commit" "$dir/state/reposit
 check_untouched
 echo "PASS [$scenario]: read source $source_commit from gooarchy in the second cache directory, with its dependencies written to the first"
 
+# Journey 6: a later package step downloads repository targets with its own --cachedir, as
+# gooarchy.sh does after the bootstrap. pacman searches that directory ahead of its configured
+# cache, so archives the bootstrap already cached are validated in place, not copied; the step must
+# still select those archives.
+new_scenario later-step strata-bin gooarchy-flavorings e2e-payload
+publish
+run_step
+[[ $status == 0 ]] || fail "repository step exited $status"
+step_cache=$(mktemp -d)
+chmod 755 "$step_cache"
+status=0
+(
+  export E2E_DIR=$dir PATH=$dir/bin:$PATH
+  bash -eE -o pipefail -c 'source "$1/helpers/repository.sh"
+    download_repository_packages "$2" gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
+    printf "%s\n" "${REPOSITORY_PACKAGE_ARCHIVES[@]}"' bash "$GOOARCHY_INSTALL" "$step_cache"
+) </dev/null >"$dir/run.log" 2>&1 || status=$?
+[[ $status == 0 ]] || fail "the later step's repository download exited $status"
+for archive in gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar; do
+  selected=$(grep -E "/$archive\$" "$dir/run.log") || fail "the later step did not select $archive"
+  cmp -s "$selected" "$dir/gooarchy/$archive" || fail "the later step selected a different $archive"
+done
+rm -rf -- "$step_cache"
+check_untouched
+echo "PASS [$scenario]: a later step's own --cachedir download selected the archives the bootstrap had cached"
+
 # Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
 new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
 publish
