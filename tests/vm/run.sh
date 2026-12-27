@@ -958,11 +958,18 @@ cmd_rebuild_check() {
   ksb=$(sunlight_scheduler)
   ok=0
   read -r owner owner_version noon midnight <<<"$ksb"
-  [[ $status == 0 && -n $b && -n $sb && ( $sb == absent || ${sb%%|*} == "${b%% *}" ) &&
+  # An installed Sunlight is kept, not removed: it must still be installed afterwards, matched to
+  # the branch core and owning the scheduler, and the scheduler must be the branch source's bytes.
+  local installed_sha source_sha
+  installed_sha=$(guest 'sha256sum /usr/lib/scottland/libexec/scottland-solar-theme | cut -d" " -f1')
+  source_sha=$(guest 'git -C ~/.cache/gooarchy/build/scottland-source show HEAD:core/libexec/scottland-solar-theme | sha256sum | cut -d" " -f1')
+  [[ $status == 0 && -n $b && -n $sa && -n $sb && ( $sb == absent || ${sb%%|*} == "${b%% *}" ) &&
+    ( $sa == absent || ( $sb != absent && ${owner:-} == scottland-sunlight ) ) &&
     ${owner:-} == scottland* && ${owner_version:-} == "${b%% *}" &&
+    -n $installed_sha && $installed_sha == "$source_sha" &&
     ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
   hcheck "the branch build installs its own working Sunlight scheduler" "$ok" \
-    "scheduler: $ksb; scottland-sunlight before: $sa, after: $sb; core: ${b%% *}"
+    "scheduler: $ksb; scottland-sunlight before: $sa, after: $sb; core: ${b%% *}; scheduler sha256 installed ${installed_sha:0:16}, branch source ${source_sha:0:16}"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
