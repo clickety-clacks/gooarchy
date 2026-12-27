@@ -71,5 +71,7 @@ jobs:
     container: archlinux:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install the base tools the repository step uses
+        run: pacman -Sy --noconfirm --needed diffutils
       - name: Check the repository step's bootstrap download with real pacman
         run: bash tests/repository-bootstrap-download-e2e.sh

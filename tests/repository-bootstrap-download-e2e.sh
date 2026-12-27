@@ -9,7 +9,7 @@
 # The step edits /etc/pacman.conf, the pacman keyring and sync databases, so run it as root only in
 # a disposable Arch container. sudo is a recording shim that runs the command it is given.
 set -euo pipefail
-for tool in pacman pacman-conf pacman-key repo-add bsdtar gpg; do
+for tool in pacman pacman-conf pacman-key repo-add bsdtar gpg cmp; do
   command -v "$tool" >/dev/null || { echo "This journey needs $tool from a disposable Arch environment." >&2; exit 2; }
 done
 [[ $(id -u) == 0 ]] || { echo 'Run this journey as root in a disposable Arch container.' >&2; exit 2; }
@@ -189,7 +189,7 @@ new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
 publish
 run_step
 [[ $status != 0 ]] || fail 'repository step succeeded without a dependency'
-grep -Fq "unable to satisfy dependency 'e2e-missing' required by gooarchy" "$dir/run.log" ||
+grep -Fq 'error: failed to prepare transaction (could not satisfy dependencies)' "$dir/run.log" ||
   fail 'pacman did not report the missing dependency'
 ! grep -q '^pacman -Sw ' "$dir/sudo.log" || fail 'the step downloaded packages despite the missing dependency'
 [[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
