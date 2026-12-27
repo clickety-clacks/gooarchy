@@ -30,17 +30,7 @@ jobs:
       - name: Check repository privacy
         run: python3 tools/privacy-check.py --tree
       - name: Run host-safe tests
-        run: |
-          python3 tests/vm/selftest.py
-          bash tests/vm/process-guard-test.sh
-          bash tests/vm/qemu-graphics-test.sh
-          tests/flavorings-pkgbuild-source-test.sh
-          bash tests/repository-unreadable-commit-test.sh
-          bash tests/scottland-portal-provider-test.sh
-          bash tests/repository-scottland-source-test.sh
-          bash tests/repository-strata-bootstrap-test.sh
-          bash tests/install-git-preflight-test.sh
-          bash tests/nvidia-recovery-test.sh
+        run: make check
       - name: Exercise Ask file and repository search
         run: |
           sudo apt-get update -qq

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Create a component directory and stage its committed native journey.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+runner=${ORG_E2E_RUNNER:-$(command -v org-e2e || :)}
+: "${runner:?Set ORG_E2E_RUNNER or install org-e2e on PATH}"
+rev=$(git -C "$root" rev-parse --verify --end-of-options "${GOOARCHY_REVISION:-HEAD}^{commit}")
+if (($# == 0)); then
+  # The distribution lives at the repository root. Its separately maintained
+  # application and CLI workspace carry their own native source manifests.
+  "$0" "$root" distro
+  for manifest in "$root"/ask/bridge/package.json "$root"/system-tools/Cargo.toml; do
+    [[ -f $manifest ]] || continue
+    component=${manifest#"$root/"}
+    component=${component%%/*}
+    "$0" "$root/$component" "$component"
+  done
+  # A committed native entry declares an independent component on checkout.
+  while IFS= read -r -d '' entry; do
+    case "$entry" in
+      components/*/tests/e2e/run)
+        "$0" "$root/${entry%/tests/e2e/run}" -- "./$entry" ;;
+    esac
+  done < <(git -C "$root" ls-tree -rz --name-only "$rev" -- components)
+  exit 0
+fi
+project=${1:?Usage: tools/setup-subproject DIRECTORY [ask|system-tools|distro|-- COMMAND ...]}
+shift
+profile=${1:-$(basename -- "$project")}
+if (($#)); then shift; fi
+setup=(python3 "$runner" setup "$project")
+source_args=(--repo "$root" --rev "$rev")
+
+case "$profile" in
+  --) exec "${setup[@]}" "${source_args[@]}" -- "$@" ;;
+  ask|system-tools|distro) ;;
+  *) echo 'Supply -- followed by the new component’s native journey command.' >&2; exit 2 ;;
+esac
+if (($#)); then echo "Unexpected arguments for $profile" >&2; exit 2; fi
+if [[ $profile == ask ]]; then
+  entry=tests/ask-harness-e2e.py
+else
+  entry=tests/e2e/$profile/run
+fi
+git -C "$root" cat-file -e "$rev:$entry"
+
+# Both VM profiles use an immutable backing image selected by the test fleet.
+image=${GOOARCHY_TEST_IMAGE-}
+sha=${GOOARCHY_VM_IMAGE_SHA256-}
+# The CLI build (Ask and System Tools) and the distro installer read HEAD from the source.
+# Fetch into a fresh repository so the guest receives no contributor Git config.
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+git init -q --template= "$tmp/source"
+fetch=(git -C "$tmp/source" -c protocol.file.allow=always fetch -q --update-shallow --no-tags --no-write-fetch-head)
+if [[ $profile != distro ]]; then
+  "${fetch[@]}" --depth=1 "$root" "$rev"
+fi
+if [[ $profile == ask ]]; then
+  git -C "$tmp/source" sparse-checkout set --no-cone \
+    '/ask/' '/system-tools/' '/tests/ask-harness-e2e.py' '/tests/ask-calculator-e2e.py'
+elif [[ $profile == distro ]]; then
+  "${fetch[@]}" "$root" "$rev:refs/heads/journey"
+fi
+# Packaging builds its source bundle from the entire ancestry of this commit.
+# Complete a shallow input in scratch, without deepening the contributor's checkout.
+if [[ $profile == distro && -s "$tmp/source/.git/shallow" ]]; then
+  boundaries=()
+  while IFS= read -r commit; do boundaries+=("$commit"); done < "$tmp/source/.git/shallow"
+  upstream=$(git -C "$root" remote get-url origin)
+  git -C "$tmp/source" fetch -q --no-tags --no-write-fetch-head --unshallow \
+    "$upstream" "${boundaries[@]}"
+fi
+if [[ $profile == distro && $(git -C "$tmp/source" rev-parse --is-shallow-repository) != false ]]; then
+  echo 'Distro packaging needs the complete history of the selected commit.' >&2
+  exit 1
+fi
+git -C "$tmp/source" -c core.logAllRefUpdates=false checkout -q --detach "$rev"
+rm -rf -- "$tmp/source/.git/logs"
+tar -C "$tmp/source" -cf "$tmp/source.tar" .
+if [[ $profile == system-tools ]]; then
+  "${setup[@]}" --archive "$tmp/source.tar" -- bash -c \
+    'export PATH="$HOME/.cargo/bin:$PATH"; printf "System Tools source %s\n" "$(git rev-parse HEAD)"; exec tests/e2e/system-tools/run'
+  exit 0
+fi
+if [[ $profile == ask ]]; then
+  "${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/ask-vm")" \
+    ask-vm "$image" "$sha" "$rev"
+  exit 0
+fi
+"${setup[@]}" --archive "$tmp/source.tar" -- bash -c "$(cat "$root/tools/e2e/distro-vm")" \
+  distro-vm "$image" "$sha" "${GOOARCHY_VM_SSH_PORT-}"

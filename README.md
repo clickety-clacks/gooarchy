@@ -250,3 +250,50 @@ In order:
 7. **Updates**: an update command with migrations for user and system configuration.
 8. **First run**: onboarding that respects Scottland's attention model.
 9. **Releases**: versioned releases, release channels and support commitments.
+
+## Creating a subproject
+
+On a fleet client, `make check`, the host-safe check used by the PR and merge-group workflow,
+automatically runs `make setup` when `ORG_E2E_RUNNER` is set or `org-e2e` is
+on PATH. To prepare a checkout without running the checks, use `make setup`.
+
+To declare an independent component, commit its executable native journey at
+`components/<name>/tests/e2e/run`. Checkout setup finds these entries in
+the selected Git revision, creates a harness alongside each component, and
+stages its native command to run from the repository root. Component names
+may include nested directories. Other directories are left alone.
+
+Run `tools/setup-subproject` with no arguments during fleet checkout setup to
+prepare the distro at the repository root, Ask at `ask/`, and the CLI workspace
+at `system-tools/`. You can prepare these harnesses before reserving a VM.
+
+On a fleet submission client, run `tools/setup-subproject DIRECTORY` to create
+a component directory with its end-to-end harness. Set `ORG_E2E_RUNNER` to
+the shared Python runner or install `org-e2e` on PATH. Setup stages committed
+source from HEAD. Set `GOOARCHY_REVISION` to test another locally available
+revision. Rerun setup after committing changes to refresh the source bundle.
+Local edits to the generated journey and extra fixtures are preserved.
+
+| Example setup | Run from the created directory |
+| --- | --- |
+| `tools/setup-subproject components/ask` | `sh org-e2e/run linux-vm --memory-mib 4608 --cpus 2` |
+| `tools/setup-subproject components/system-tools` | `sh org-e2e/run linux` |
+| `tools/setup-subproject components/distro` | `sh org-e2e/run linux-vm --memory-mib 6144 --cpus 4 --seconds 10800` |
+
+Ask stages a shallow Git checkout so the agent records the selected commit
+when Cargo builds it. The Arch guest checks that commit before running the
+private Wayfire session suite. Distro
+boots and installs from a clean Git checkout with the selected commit’s full history on a reserved KVM host. Before running either VM journey, repeat setup with the fleet's `GOOARCHY_TEST_IMAGE` (backing image filename) and
+`GOOARCHY_VM_IMAGE_SHA256` in the environment. Distro also needs an available
+loopback port in `GOOARCHY_VM_SSH_PORT`. For a shallow source checkout, setup retrieves missing ancestry from its origin into temporary staging. System Tools stages a shallow Git checkout of the selected commit, builds the CLI in a
+disposable Linux guest and checks launcher installation and removal.
+
+For a differently named directory, pass the profile as the second argument.
+For a new component, pass its native command, for example
+`tools/setup-subproject components/editor -- tests/editor/run` after committing
+the journey. The command runs at the root of the staged revision. Select the
+platform its dependencies require when invoking `org-e2e/run`.
+
+Setup captures the current fixture settings in the managed source and command
+bundle. After selecting or changing fixtures, rerun the same setup command.
+The refresh preserves custom journey scripts, launchers and extra input files.
