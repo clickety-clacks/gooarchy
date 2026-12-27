@@ -22,7 +22,7 @@ fail() {
   exit 1
 }
 
-# Build a minimal package: NAME VERSION [PROVIDES...].
+# Build a minimal package: NAME VERSION [PROVIDES... | conflict:NAME...].
 make_package() {
   local out=$1 name=$2 pkgver=$3 provided build
   shift 3
@@ -31,7 +31,12 @@ make_package() {
   {
     printf 'pkgname = %s\npkgbase = %s\npkgver = %s\npkgdesc = Gooarchy NVIDIA identity fixture\n' "$name" "$name" "$pkgver"
     printf 'url = https://example.invalid\nbuilddate = 0\npackager = Gooarchy tests\nsize = 1024\narch = any\nlicense = custom\n'
-    for provided; do printf 'provides = %s\n' "$provided"; done
+    for provided; do
+      case $provided in
+        conflict:*) printf 'conflict = %s\n' "${provided#conflict:}" ;;
+        *) printf 'provides = %s\n' "$provided" ;;
+      esac
+    done
   } >"$build/.PKGINFO"
   (cd "$build" && bsdtar -czf "$out/$name-$pkgver-any.pkg.tar.gz" .PKGINFO)
 }
@@ -42,6 +47,8 @@ nvidia_package() {
     nvidia-utils) make_package "$1" nvidia-utils "$3" ;;
     nvidia-open-dkms) make_package "$1" nvidia-open-dkms "$3" NVIDIA-MODULE nvidia-dkms nvidia-open ;;
     nvidia-open) make_package "$1" nvidia-open "$3" NVIDIA-MODULE ;;
+    # A legacy-branch utilities package that stands in for nvidia-utils without a kernel module.
+    nvidia-580xx-utils) make_package "$1" nvidia-580xx-utils "$3" nvidia-utils conflict:nvidia-utils ;;
   esac
 }
 
@@ -132,5 +139,20 @@ check_mismatch "nvidia-open $version-1 (repository $version-8)."
 new_scenario outdated-dkms-pair "nvidia-utils=$version-1 nvidia-open-dkms=$version-1" \
   "nvidia-utils=$version-2 nvidia-open-dkms=$version-2 nvidia-open=$version-2"
 check_mismatch "nvidia-utils $version-1 (repository $version-2), nvidia-open-dkms $version-1 (repository $version-2), nvidia-open-dkms $version-1 (driver version $version-2)."
+
+# Journey 3: a differently named package that answers for nvidia-utils is foreign, not missing.
+new_scenario foreign-utils-provider "nvidia-580xx-utils=580.95.05-1" \
+  "nvidia-utils=$version-1 nvidia-open-dkms=$version-1 nvidia-open=$version-8"
+[[ $(query -Q nvidia-utils 2>/dev/null) == 'nvidia-580xx-utils 580.95.05-1' ]] ||
+  fail 'pacman -Q nvidia-utils did not fall back to the installed nvidia-580xx-utils provider'
+before=$(query -Q)
+run_step
+[[ $status == 0 ]] || fail "installer step exited $status"
+grep -Fxq "Gooarchy: left the NVIDIA driver as configured because foreign NVIDIA driver package(s) are installed: nvidia-580xx-utils 580.95.05-1." \
+  "$dir/reports.log" || fail 'foreign report does not name nvidia-580xx-utils'
+[[ ! -s $dir/sudo.log ]] || fail 'installer started a package transaction over the foreign provider'
+[[ ! -s $dir/setup.log ]] || fail 'installer continued to driver setup over the foreign provider'
+[[ $before == "$(query -Q)" ]] || fail 'installed packages changed'
+echo "PASS [$scenario]: reported nvidia-580xx-utils as foreign and left the driver unchanged"
 
 echo 'NVIDIA installed-package identity passed with real pacman'
