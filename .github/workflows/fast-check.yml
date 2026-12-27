@@ -55,3 +55,12 @@ jobs:
         run: python3 tests/network-install-failure-test.py
       - name: Check every packaged system tool version flag
         run: python3 tests/system-tools-version-flags.py
+
+  nvidia-pacman-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check NVIDIA installed-package identity with real pacman
+        run: bash tests/nvidia-pacman-identity-e2e.sh
