@@ -12,9 +12,10 @@
 #   tests/vm/run.sh boot    fresh disk from the cloud image, boot, wait for a guest command channel
 #   tests/vm/run.sh install copy this checkout in; ./install.sh made to fail at one step first, then
 #                           run again (it must recover); with --autologin
-#   tests/vm/run.sh rebuild-check   rebuild Scottland from a branch pin, return to the signed
-#                           default and rerun it; the installed plugin and Sunlight must follow
-#                           each time, and the default must come back as the signed repository copy
+#   tests/vm/run.sh rebuild-check   rebuild Scottland from a branch pin, run gooarchy update on it,
+#                           return to the signed default and rerun it; the installed plugin and
+#                           Sunlight must follow each time, and the default must come back as the
+#                           signed repository copy
 #   tests/vm/run.sh reboot  reboot the guest and wait for the new boot
 #   tests/vm/run.sh check   check the running session (guest-check.py); screenshots and logs
 #   tests/vm/run.sh login-check     password logins typed at the consoles (login-check.py)
@@ -979,6 +980,45 @@ cmd_rebuild_check() {
     ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
   hcheck "the branch build replaces Sunlight with a working companion from the same source" "$ok" \
     "core: ${b%% *}; scottland-sunlight before: $sa, after: $sb; hook: $hook_owner; scheduler: $scheduler_owner; core lists Sunlight files: $core_lists; companion depends: $sunlight_depends; scheduler/source sha256: $scheduler_sums; source HEAD: $source_head; mode noon/midnight: ${noon:-} ${midnight:-}"
+  # gooarchy update on the branch pin: the Arch upgrade must leave the local Sunlight with its
+  # core (the repository's newer signed Sunlight is not swapped in), and the installed core's
+  # recovery archive must be preserved from the staged recipe build directory, where the only
+  # copy is. Restoring after a failed rebuild needs a Wayfire change and isn't exercised here.
+  local wf_before wf_after bu su update_status=0 archive_where recovery_sha recipe_sha log_lines
+  wf_before=$(guest 'pacman -Q wayfire | cut -d" " -f2')
+  archive_where=$(guest "v=${b%% *}; for d in \$(pacman-conf CacheDir) ~/.cache/gooarchy/update-recovery \
+      ~/.cache/gooarchy/build/scottland/packaging/arch ~/.cache/gooarchy/build/scottland-recipe; do
+      n=0; for f in \"\$d\"/scottland-*.pkg.tar*; do case \$f in *.sig) continue;; esac
+        [ -f \"\$f\" ] && [ \"\$(pacman -Qp -- \"\$f\" 2>/dev/null)\" = \"scottland \$v\" ] && n=\$((n+1)); done
+      printf '%s=%s ' \"\${d#\$HOME/}\" \$n; done")
+  log_lines=$(guest 'wc -l </var/log/pacman.log')
+  guest "cd ~/gooarchy && $(guest_proxy_env) gooarchy update --headless --yes" >"$out/update-local.log" 2>&1 || update_status=$?
+  wf_after=$(guest 'pacman -Q wayfire | cut -d" " -f2')
+  bu=$(plugin_state)
+  su=$(sunlight_state)
+  sunlight_depends=$(guest 'pacman -Qi scottland-sunlight 2>/dev/null | sed -n "s/^Depends On *: *//p"')
+  recovery_sha=$(guest "for f in ~/.cache/gooarchy/update-recovery/scottland-*.pkg.tar*; do case \$f in *.sig) continue;; esac
+      [ \"\$(pacman -Qp -- \"\$f\" 2>/dev/null)\" = \"scottland ${b%% *}\" ] && sha256sum \"\$f\" | cut -d' ' -f1; done")
+  recipe_sha=$(guest "for f in ~/.cache/gooarchy/build/scottland-recipe/scottland-*.pkg.tar*; do case \$f in *.sig) continue;; esac
+      [ \"\$(pacman -Qp -- \"\$f\" 2>/dev/null)\" = \"scottland ${b%% *}\" ] && sha256sum \"\$f\" | cut -d' ' -f1; done")
+  guest "tail -n +\$(( ${log_lines:-0} + 1 )) /var/log/pacman.log" >"$out/update-local-pacman.log" 2>/dev/null || true
+  ok=0
+  # Wayfire normally has no newer repository version here, so the pair must be untouched; if it
+  # did move, the rebuild must have produced a new matched pair from the same commit.
+  if [[ $update_status == 0 && -n $wf_before && -n $b && -n $bu && -n $su && -n $sb ]] &&
+    grep -q 'Gooarchy update completed' "$out/update-local.log" &&
+    ! grep -qE '(upgraded|installed|removed) scottland-sunlight ' "$out/update-local-pacman.log" &&
+    [[ $archive_where == *"build/scottland-recipe=1 "* && $recovery_sha =~ ^[[:xdigit:]]{64}$ &&
+      $recovery_sha == "$recipe_sha" ]]; then
+    if [[ $wf_after == "$wf_before" ]]; then
+      [[ $bu == "$b" && $su == "$sb" ]] && ok=1
+    else
+      [[ ${bu%% *} == *.g${other_commit:0:7}.wf* && $su == "${bu%% *}|"* &&
+        " $sunlight_depends " == *" scottland=${bu%% *} "* ]] && ok=1
+    fi
+  fi
+  hcheck "gooarchy update on the branch pin keeps the local Sunlight with its core and preserves the core from the recipe build" "$ok" \
+    "exit $update_status; wayfire $wf_before -> $wf_after; core: $b -> $bu; scottland-sunlight: $sb -> $su; companion depends: $sunlight_depends; archive copies before update: $archive_where; recovery copy sha256 ${recovery_sha:-none}, recipe build ${recipe_sha:-none}; sunlight lines in pacman.log: $(grep -cE ' scottland-sunlight ' "$out/update-local-pacman.log")"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
