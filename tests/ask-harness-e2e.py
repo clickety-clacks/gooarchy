@@ -900,6 +900,19 @@ createInterface({input: process.stdin}).on('line', line => {
         self.assertEqual(self.shown("heard hello"), 1)
         self.assertEqual(len([text for text in self.texts() if "does not remember" in text]), 1)
 
+        # Stopping the desktop instance releases it for a fresh launch.
+        self.stop_launcher()
+        self.until(lambda: not self.launcher_instances(), "the desktop instance to stop")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("texts", check=False), "the replacement window")
+        replacement = self.launcher_instances()
+        self.assertEqual(len(replacement), 1)
+        self.assertNotEqual(replacement, instances)
+        self.assertEqual(self.ipc("visibleOverlays"), "1")
+        self.send("after relaunch")
+        self.see("heard after relaunch")
+        self.assertEqual(self.terminals(), 2)
+
     def test_rejected_codex_key_opens_sign_in(self):
         self.settings_file(default={"harness": "codex"})
         self.mark("codex-signed-in")
