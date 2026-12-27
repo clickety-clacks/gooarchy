@@ -12,6 +12,7 @@ GOOARCHY_INSTALL=$(cd "$(dirname "$0")/../install" && pwd)
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 version=620.85.02
+other_version=620.76.04
 supported='0x10de,0x030000,0x25a2,0'
 
 fail() {
@@ -138,9 +139,30 @@ check_mismatch "nvidia-open $version-1 (repository $version-8)."
 
 new_scenario outdated-dkms-pair "nvidia-utils=$version-1 nvidia-open-dkms=$version-1" \
   "nvidia-utils=$version-2 nvidia-open-dkms=$version-2 nvidia-open=$version-2"
-check_mismatch "nvidia-utils $version-1 (repository $version-2), nvidia-open-dkms $version-1 (repository $version-2), nvidia-open-dkms $version-1 (driver version $version-2)."
+check_mismatch "nvidia-utils $version-1 (repository $version-2), nvidia-open-dkms $version-1 (repository $version-2)."
 
-# Journey 3: a differently named package that answers for nvidia-utils is foreign, not missing.
+# A prebuilt package that matches its own repository but carries a different driver than nvidia-utils.
+new_scenario prebuilt-other-driver "nvidia-utils=$version-1 nvidia-open=$other_version-8" \
+  "nvidia-utils=$version-1 nvidia-open-dkms=$version-1 nvidia-open=$other_version-8"
+check_mismatch "nvidia-open $other_version-8 (driver version $version-1)."
+
+# Journey 3: Arch rebuilds prebuilt nvidia-open for each kernel, so its pkgrel drifts from nvidia-utils.
+# A system that matches the repositories takes the prebuilt-to-DKMS replacement. sudo refuses, so the
+# step stops at the transaction it attempted and reports that the prebuilt driver is still installed.
+new_scenario prebuilt-pkgrel-drift "nvidia-utils=$version-1 nvidia-open=$version-8" \
+  "nvidia-utils=$version-1 nvidia-open-dkms=$version-1 nvidia-open=$version-8"
+before=$(query -Q)
+run_step
+[[ $status == 1 ]] || fail "installer step exited $status, expected the refused replacement transaction"
+! grep -Fq 'do not match' "$dir/reports.log" || fail 'installer refused a repository-consistent prebuilt driver'
+[[ $(<"$dir/sudo.log") == "pacman -S --asexplicit --needed --confirm extra/nvidia-open-dkms=$version-1" ]] ||
+  fail 'installer did not attempt the confirmed nvidia-open-dkms replacement transaction'
+grep -Fq 'could not replace nvidia-open with nvidia-open-dkms before pacman committed the transaction' "$dir/reports.log" ||
+  fail 'replacement failure report missing'
+[[ $before == "$(query -Q)" ]] || fail 'installed packages changed'
+echo "PASS [$scenario]: prebuilt nvidia-open $version-8 with nvidia-utils $version-1 takes the DKMS replacement path"
+
+# Journey 4: a differently named package that answers for nvidia-utils is foreign, not missing.
 new_scenario foreign-utils-provider "nvidia-580xx-utils=580.95.05-1" \
   "nvidia-utils=$version-1 nvidia-open-dkms=$version-1 nvidia-open=$version-8"
 [[ $(query -Q nvidia-utils 2>/dev/null) == 'nvidia-580xx-utils 580.95.05-1' ]] ||
