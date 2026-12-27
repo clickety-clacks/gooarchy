@@ -68,6 +68,8 @@ repository_version() {
     END { if (!found) exit 1 }
   ' <<<"$output"
 }
+# pacman -Q NAME answers with an installed provider, so nvidia-open-dkms would count as nvidia-open.
+installed_exact() { [[ $(pacman -Qq "$1" 2>/dev/null) == "$1" ]]; }
 old_utils_package=
 old_dkms_package=
 old_utils_sha=
@@ -352,7 +354,7 @@ chmod 0755 "$test_root/bin/mkinitcpio"
 restore_r15a_current_state() {
   local status=0 module_dir kernel pkgbase
   sudo rm -f "$user_config" "$dynamic_modules"
-  if pacman -Q nvidia-open >/dev/null 2>&1; then
+  if installed_exact nvidia-open; then
     sudo pacman -Rns --noconfirm nvidia-open || return 1
   fi
   sudo pacman -S --noconfirm --needed nvidia-utils nvidia-open-dkms || return 1
@@ -3098,10 +3100,10 @@ test_prebuilt_replacement() {
   before_boot=$(tree_hash /boot)
   run_nvidia_step r7-prebuilt-refused "$supported" pacman:before-commit
   status=$last_status
-  record 'R7 refused replacement leaves prebuilt and files untouched' "$([[ $status != 0 && $before_packages == "$(package_manifest)" && $before_etc == "$(tree_hash /etc)" && $before_boot == "$(tree_hash /boot)" && $(pacman -Q nvidia-open >/dev/null 2>&1; echo $?) == 0 ]] && echo 1 || echo 0)" "status $status"
+  record 'R7 refused replacement leaves prebuilt and files untouched' "$([[ $status != 0 && $before_packages == "$(package_manifest)" && $before_etc == "$(tree_hash /etc)" && $before_boot == "$(tree_hash /boot)" && $(installed_exact nvidia-open; echo $?) == 0 ]] && echo 1 || echo 0)" "status $status"
   hold_r15_failure_row prebuilt-refused
   run_nvidia_step r7-prebuilt-replacement "$supported" -
-  record 'R7 replaces same-version prebuilt with explicit DKMS package' "$([[ $last_status == 0 && $(pacman -Qe nvidia-open-dkms >/dev/null 2>&1; echo $?) == 0 && $(pacman -Q nvidia-open >/dev/null 2>&1; echo $?) != 0 && $(grep -c 'replaced nvidia-open' "$state/reports.log") -ge 1 ]] && echo 1 || echo 0)" 'prebuilt package names and replacement report checked'
+  record 'R7 replaces same-version prebuilt with explicit DKMS package' "$([[ $last_status == 0 && $(pacman -Qe nvidia-open-dkms >/dev/null 2>&1; echo $?) == 0 && $(installed_exact nvidia-open; echo $?) != 0 && $(grep -c 'replaced nvidia-open' "$state/reports.log") -ge 1 ]] && echo 1 || echo 0)" 'prebuilt package names and replacement report checked'
 
   sudo pacman -Rdd --noconfirm nvidia-open-dkms
   sudo pacman -S --noconfirm --needed nvidia-open
@@ -3117,7 +3119,7 @@ test_prebuilt_replacement() {
   run_nvidia_step r15-prebuilt-dkms-failure "$supported" "dkms:$kernel"
   status=$last_status
   if [[ $status == 0 ]] && pacman -Q nvidia-open-dkms >/dev/null 2>&1 &&
-     ! pacman -Q nvidia-open >/dev/null 2>&1 &&
+     ! installed_exact nvidia-open &&
      grep -Fq "$kernel" "$state/reports.log" && grep -Fq 'make.log' "$state/reports.log" &&
      [[ -e $test_root/linux-build-link.saved ]]; then
     record 'R15 prebuilt replacement survives a failed DKMS build on the fallback path' 1 "kernel $kernel; DKMS hook and installer retry ran without its build link"
@@ -3130,7 +3132,7 @@ test_prebuilt_replacement() {
   run_nvidia_step r15-prebuilt-dkms-retry "$supported" -
   record 'R17 rerun retries the same-version failed DKMS build' "$([[ $last_status == 0 && $(modinfo -k "$kernel" -F version nvidia_drm 2>/dev/null || true) == "$(module_version_from_package "$(pacman -Q nvidia-utils | awk '{print $2}')")" ]] && echo 1 || echo 0)" "$kernel"
   if [[ $last_status == 0 && $(pacman -Q nvidia-open-dkms >/dev/null 2>&1; echo $?) == 0 &&
-        $(pacman -Q nvidia-open >/dev/null 2>&1; echo $?) != 0 ]]; then
+        $(installed_exact nvidia-open; echo $?) != 0 ]]; then
     rm -f "$test_root/driver-recovery-needed"
   fi
 }
