@@ -226,8 +226,8 @@ echo "PASS [$scenario]: read source $source_commit from gooarchy in the second c
 # Journey 6: a later package step downloads repository targets with its own --cachedir, as
 # gooarchy.sh does after the bootstrap. pacman searches that directory ahead of its configured
 # cache, so archives the bootstrap already cached are validated in place, not copied; the step must
-# still select those archives.
-new_scenario later-step strata-bin gooarchy-flavorings e2e-payload
+# still select those archives. By then Strata is installed; this fixture's gooarchy omits it.
+new_scenario later-step gooarchy-flavorings e2e-payload
 publish
 run_step
 [[ $status == 0 ]] || fail "repository step exited $status"
