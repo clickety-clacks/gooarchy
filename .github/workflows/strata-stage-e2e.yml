@@ -19,11 +19,11 @@ jobs:
     timeout-minutes: 30
     container: archlinux:latest
     steps:
+      - name: Install the tools a fresh Gooarchy install starts from
+        run: pacman -Syu --noconfirm --needed base-devel git sudo
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install the tools a fresh Gooarchy install starts from
-        run: pacman -Syu --noconfirm --needed base-devel git sudo
       - name: Take the base branch's installer for comparison
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
