@@ -371,7 +371,8 @@ class RepositoryTransferTests(unittest.TestCase):
                 def write_archive() -> None:
                     data = io.BytesIO()
                     with tarfile.open(fileobj=data, mode="w") as package:
-                        for name, text in metadata.items():
+                        members = metadata.items() if isinstance(metadata, dict) else metadata
+                        for name, text in members:
                             body = text.encode()
                             member = tarfile.TarInfo(name)
                             member.size = len(body)
@@ -410,6 +411,56 @@ class RepositoryTransferTests(unittest.TestCase):
                 self.assertIn(f"prebuilt {label} .BUILDINFO does not match", rejected.stderr)
                 self.assertFalse(output.exists())
                 self.assertEqual(sha256(archive), manifest["sha256"])
+
+                if kind != "cua-driver":
+                    continue
+                # Each .PKGINFO and archive-member fault reports the same diagnostic from
+                # verify and stage, writes nothing to stdout and leaves no staged output.
+                good = dict(metadata)
+                good[".BUILDINFO"] = good[".BUILDINFO"].replace(
+                    "packager = Unknown Packager", "packager = Gooarchy")
+                depends = "".join(f"depend = {dep}\n" for dep in identity["depends"])
+                reordered = "".join(f"depend = {dep}\n" for dep in reversed(identity["depends"]))
+                first_depend = f"depend = {identity['depends'][0]}\n"
+                name = archive.name
+                for case, members, diagnostic in (
+                    ("pkginfo identity", {**good, ".PKGINFO": good[".PKGINFO"].replace(
+                        "pkgname = cua-driver", "pkgname = other")},
+                     "prebuilt cua-driver .PKGINFO does not match its reviewed package identity"),
+                    ("duplicate pkgver field", {**good, ".PKGINFO": good[".PKGINFO"] + "pkgver = 0-1\n"},
+                     f"{name} must contain exactly one non-empty pkgver field"),
+                    ("dependency order", {**good, ".PKGINFO": good[".PKGINFO"].replace(depends, reordered)},
+                     "prebuilt cua-driver dependencies do not match its current recipe"),
+                    ("dependency multiplicity", {**good, ".PKGINFO": good[".PKGINFO"] + first_depend},
+                     "prebuilt cua-driver dependencies do not match its current recipe"),
+                    ("missing dependency", {**good, ".PKGINFO": good[".PKGINFO"].replace(first_depend, "")},
+                     "prebuilt cua-driver dependencies do not match its current recipe"),
+                    ("duplicate .PKGINFO member", [*good.items(), (".PKGINFO", good[".PKGINFO"])],
+                     f"{name} must contain exactly one non-empty pkgname field"),
+                    ("missing .PKGINFO member", {".BUILDINFO": good[".BUILDINFO"]},
+                     f"cannot read package metadata from {name}"),
+                    ("missing .BUILDINFO member", {".PKGINFO": good[".PKGINFO"]},
+                     f"cannot read build metadata from {name}"),
+                    ("corrupt archive", None, f"cannot read package metadata from {name}"),
+                ):
+                    with self.subTest(package=kind, fault=case):
+                        if members is None:
+                            metadata = good
+                            write_archive()
+                            archive.write_bytes(archive.read_bytes()[:-8])
+                            manifest["sha256"] = sha256(archive)
+                            manifest_path.write_text(json.dumps(manifest) + "\n")
+                        else:
+                            metadata = members
+                            write_archive()
+                        for command, extra in ((f"verify-{kind}-input", ()),
+                                               (f"stage-{kind}-input", ("--output", str(output)))):
+                            result = invoke(command, *extra)
+                            self.assertEqual(result.returncode, 1, result.stderr)
+                            self.assertEqual(result.stdout, "")
+                            self.assertEqual(result.stderr.strip().splitlines()[-1],
+                                             f"repository-protocol.py: {diagnostic}")
+                            self.assertFalse(output.exists())
 
     def test_prebuilt_flavorings_input_matches_source_archive_and_package_metadata(self) -> None:
         archive, manifest_path, tag, version, metadata = self.make_flavorings_input()

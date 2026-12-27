@@ -193,6 +193,26 @@ class ScottlandPairTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o400)
                 path.unlink()
 
+            # The real archives' .PKGINFO supplies identity and the pinned dependency exactly once;
+            # a pin that disagrees with either is reported with the same diagnostic.
+            for package in packages:
+                archive = archived / package["filename"]
+                self.assertEqual(protocol.package_info(archive), {
+                    "name": package["name"], "version": package["version"],
+                    "arch": package["architecture"], "packager": package["packager"]})
+                protocol.verify_scottland_pair_package(archive, package)
+                for field, value, diagnostic in (
+                    ("version", "0-0", f"Scottland .PKGINFO does not match its pinned identity: {package['name']}"),
+                    ("packager", "Other Packager",
+                     f"Scottland .PKGINFO does not match its pinned identity: {package['name']}"),
+                    ("required_dependency", "not-a-dependency",
+                     f"Scottland dependency metadata does not match its pin: {package['name']}"),
+                ):
+                    with self.subTest(package=package["name"], pin=field):
+                        with self.assertRaises(ValueError) as raised:
+                            protocol.verify_scottland_pair_package(archive, {**package, field: value})
+                        self.assertEqual(str(raised.exception), diagnostic)
+
             for name, diagnostic in (
                 ("PKGBUILD", "upstream PKGBUILD does not match"),
                 ("SHA256SUMS", "SHA256SUMS does not match"),
