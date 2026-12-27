@@ -30,7 +30,8 @@ fail() {
   exit 1
 }
 
-[[ -s /etc/pacman.d/gnupg/trustdb.gpg ]] || pacman-key --init >/dev/null 2>&1
+# The step locally signs the Gooarchy key, which needs the keyring's own secret key.
+pacman-key --init >/dev/null 2>&1
 
 # A test signing key stands in for the committed Gooarchy key.
 export GNUPGHOME=$root/gnupg
