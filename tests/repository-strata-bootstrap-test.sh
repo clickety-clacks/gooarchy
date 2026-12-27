@@ -82,9 +82,15 @@ pacman() {
 }
 
 sudo() {
-  [[ ${1:-} == pacman ]] || { echo "unexpected sudo command: $*" >&2; return 1; }
-  shift
-  pacman "$@"
+  case ${1:-} in
+    pacman | test) "$@" ;;
+    *) echo "unexpected sudo command: $*" >&2; return 1 ;;
+  esac
+}
+
+pacman-conf() {
+  [[ $* == CacheDir ]] || { echo "unexpected pacman-conf query: $*" >&2; return 1; }
+  printf '%s\n' "$test_root/configured-cache/"
 }
 
 filename=$(repository_gooarchy_bootstrap_filename)

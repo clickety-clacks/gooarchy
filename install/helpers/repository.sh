@@ -184,12 +184,13 @@ download_repository_packages() {
 
   sudo pacman -Sw --nodeps --noconfirm --cachedir "$cache" "$@" || return 1
   # pacman searches --cachedir ahead of its configured cache directories and validates an archive
-  # already cached there in place, so take each archive from the first directory that holds it.
+  # already cached there in place, so take each archive from the first directory where pacman, as
+  # root, finds it as a regular file.
   mapfile -t caches < <(printf '%s\n' "$cache"; pacman-conf CacheDir)
   for filename in "${filenames[@]}"; do
     archive=
     for dir in "${caches[@]}"; do
-      [[ -s ${dir%/}/$filename ]] && { archive=${dir%/}/$filename; break; }
+      sudo test -f "${dir%/}/$filename" && { archive=${dir%/}/$filename; break; }
     done
     if [[ -z $archive ]]; then
       echo "Pacman did not cache Gooarchy repository package $filename." >&2
