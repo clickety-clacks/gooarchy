@@ -137,9 +137,9 @@ download_repository_gooarchy_bootstrap() {
 }
 
 download_repository_packages() {
-  local cache=$1 filename_output package filename target target_package index archive dir
+  local cache=$1 filename_output package filename target target_package index
   shift
-  local -a package_names=() filenames=() caches=()
+  local -a package_names=() filenames=()
   REPOSITORY_PACKAGE_ARCHIVES=()
 
   for target in "$@"; do
@@ -183,18 +183,11 @@ download_repository_packages() {
   done
 
   sudo pacman -Sw --nodeps --noconfirm --cachedir "$cache" "$@" || return 1
-  # pacman searches --cachedir ahead of its configured cache directories and validates an archive
-  # already cached there in place, so take each archive from the first directory that holds it.
-  mapfile -t caches < <(printf '%s\n' "$cache"; pacman-conf CacheDir)
   for filename in "${filenames[@]}"; do
-    archive=
-    for dir in "${caches[@]}"; do
-      [[ -s ${dir%/}/$filename ]] && { archive=${dir%/}/$filename; break; }
-    done
-    if [[ -z $archive ]]; then
+    if [[ ! -s $cache/$filename ]]; then
       echo "Pacman did not cache Gooarchy repository package $filename." >&2
       return 1
     fi
-    REPOSITORY_PACKAGE_ARCHIVES+=("$archive")
+    REPOSITORY_PACKAGE_ARCHIVES+=("$cache/$filename")
   done
 }
