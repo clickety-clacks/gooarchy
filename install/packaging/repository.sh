@@ -261,23 +261,19 @@ case $wayfire_policy_status in
 esac
 
 mkdir -p "$GOOARCHY_BUILD"
-repo_cache=$(mktemp -d /tmp/gooarchy-repository-package.XXXXXX)
-chmod 755 "$repo_cache"
-trap 'sudo rm -rf -- "$repo_cache"' EXIT
 repo_filename=$(repository_gooarchy_bootstrap_filename)
 [[ -n $repo_filename && $repo_filename != */* ]] ||
   fail_repository "pacman could not resolve the repository's gooarchy package at $repository_url."
-if ! download_repository_gooarchy_bootstrap "$repo_cache"; then
+if ! download_repository_gooarchy_bootstrap; then
   fail_repository "the gooarchy package could not be downloaded from $repository_url; no package was installed or built."
 fi
-repo_archive=$repo_cache/$repo_filename
+pacman_cache=$(pacman-conf CacheDir | sed -n '1p')
+repo_archive=${pacman_cache%/}/$repo_filename
 [[ -s $repo_archive ]] || fail_repository "pacman did not cache the repository's gooarchy package from $repository_url."
 repo_source_commit=$(sudo bsdtar -xOf "$repo_archive" usr/share/gooarchy/build-info |
   sed -nE 's/^source ([[:xdigit:]]{40})$/\1/p' | sed -n '1p')
 [[ $repo_source_commit =~ ^[[:xdigit:]]{40}$ ]] ||
   fail_repository "the repository's gooarchy package at $repository_url has no valid source commit in build-info."
-sudo rm -rf -- "$repo_cache"
-trap - EXIT
 
 checkout_commit=$(git -C "$GOOARCHY_PATH" rev-parse HEAD 2>/dev/null || true)
 if [[ ! $checkout_commit =~ ^[[:xdigit:]]{40}$ ]]; then

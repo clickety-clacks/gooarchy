@@ -131,9 +131,9 @@ repository_gooarchy_bootstrap_filename() {
   printf '%s\n' "$gooarchy_filename"
 }
 
+# Download into pacman's configured cache so the later install steps reuse the validated archives.
 download_repository_gooarchy_bootstrap() {
-  local cache=$1
-  sudo pacman -Sw --nodeps --assume-installed strata-bin=0 --noconfirm --cachedir "$cache" gooarchy/gooarchy
+  sudo pacman -Sw --nodeps --assume-installed strata-bin=0 --noconfirm gooarchy/gooarchy
 }
 
 download_repository_packages() {
