@@ -212,7 +212,7 @@ EOF
 cat >"$tmp/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 case ${1:-} in
-  pacman | pacman-key | bsdtar) exec "$@" ;;
+  pacman | pacman-key | bsdtar | test) exec "$@" ;;
   install | mv) exit 0 ;;
   rm)
     if [[ " $* " == *' /etc/'* ]]; then exit 0; fi
