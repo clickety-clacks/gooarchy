@@ -1,0 +1,42 @@
+name: Strata stage E2E
+
+on:
+  pull_request:
+    paths:
+      - install/packaging/strata.sh
+      - install/helpers/packages.sh
+      - install/helpers/logging.sh
+      - install/sources.conf
+      - tests/strata-stage-pacman-e2e.sh
+      - .github/workflows/strata-stage-e2e.yml
+
+permissions:
+  contents: read
+
+jobs:
+  strata-stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the tools a fresh Gooarchy install starts from
+        run: pacman -Syu --noconfirm --needed base-devel git sudo
+      - name: Take the base branch's installer for comparison
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "$BASE_SHA" install | tar -x -C "$RUNNER_TEMP/base"
+          chmod -R a+rX "$RUNNER_TEMP/base"
+      - name: Run the Strata stage with real makepkg and pacman (this revision, then base)
+        run: STRATA_E2E_EVIDENCE="$GITHUB_WORKSPACE/strata-evidence" bash tests/strata-stage-pacman-e2e.sh "$RUNNER_TEMP/base/install"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strata-stage-evidence
+          path: strata-evidence
