@@ -64,3 +64,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check NVIDIA installed-package identity with real pacman
         run: bash tests/nvidia-pacman-identity-e2e.sh
+
+  repository-bootstrap-download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the repository step's bootstrap download with real pacman
+        run: bash tests/repository-bootstrap-download-e2e.sh

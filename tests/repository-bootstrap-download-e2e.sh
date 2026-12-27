@@ -1,0 +1,198 @@
+#!/bin/bash
+# Run the installer's repository step (install/packaging/repository.sh) against real pacman and a
+# signed local Gooarchy repository whose gooarchy package has dependencies. The step downloads
+# gooarchy and its dependency closure into pacman's configured cache and reads the published source
+# commit from gooarchy's build-info there, so a later install transaction reuses those archives.
+# Signatures, unresolvable dependencies and archives that cannot be fetched must still stop the step
+# before any package is installed.
+#
+# The step edits /etc/pacman.conf, the pacman keyring and sync databases, so run it as root only in
+# a disposable Arch container. sudo is a recording shim that runs the command it is given.
+set -euo pipefail
+for tool in pacman pacman-conf pacman-key repo-add bsdtar gpg; do
+  command -v "$tool" >/dev/null || { echo "This journey needs $tool from a disposable Arch environment." >&2; exit 2; }
+done
+[[ $(id -u) == 0 ]] || { echo 'Run this journey as root in a disposable Arch container.' >&2; exit 2; }
+GOOARCHY_INSTALL=$(cd "$(dirname "$0")/../install" && pwd)
+root=$(mktemp -d)
+cp -p /etc/pacman.conf "$root/pacman.conf.orig"
+trap 'cp -p "$root/pacman.conf.orig" /etc/pacman.conf; rm -rf -- "$root"' EXIT
+source_commit=0123456789abcdef0123456789abcdef01234567
+payload_mib=4
+
+fail() {
+  echo "FAIL [$scenario]: $*" >&2
+  for file in run.log sudo.log reuse.log; do
+    [[ -f $dir/$file ]] && { echo "--- $file" >&2; cat "$dir/$file" >&2; }
+  done
+  echo "--- cache" >&2
+  ls -l "$dir/cache" >&2 || true
+  exit 1
+}
+
+[[ -s /etc/pacman.d/gnupg/trustdb.gpg ]] || pacman-key --init >/dev/null 2>&1
+
+# A test signing key stands in for the committed Gooarchy key.
+export GNUPGHOME=$root/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --passphrase '' --quick-gen-key 'Gooarchy E2E <e2e@example.invalid>' ed25519 sign never
+fingerprint=$(gpg --batch --with-colons --fingerprint | awk -F: '$1 == "fpr" {print $10; exit}')
+gooarchy_path=$root/checkout
+mkdir -p "$gooarchy_path/packaging/keys"
+gpg --batch --armor --export "$fingerprint" >"$gooarchy_path/packaging/keys/gooarchy.asc"
+printf '%s\n' "$fingerprint" >"$gooarchy_path/packaging/keys/gooarchy.fingerprint"
+
+# make_package OUT NAME VERSION PAYLOAD_MIB [DEPENDS...]
+make_package() {
+  local out=$1 name=$2 pkgver=$3 payload=$4 build dependency
+  shift 4
+  build=$root/build/$name-$pkgver
+  rm -rf "$build"
+  mkdir -p "$build/usr/share/$name" "$out"
+  {
+    printf 'pkgname = %s\npkgbase = %s\npkgver = %s\npkgdesc = Gooarchy bootstrap download fixture\n' "$name" "$name" "$pkgver"
+    printf 'url = https://example.invalid\nbuilddate = 0\npackager = Gooarchy\nsize = 1024\narch = any\nlicense = custom\n'
+    for dependency; do printf 'depend = %s\n' "$dependency"; done
+  } >"$build/.PKGINFO"
+  if [[ $name == gooarchy ]]; then printf 'source %s\n' "$source_commit" >"$build/usr/share/gooarchy/build-info"; fi
+  if ((payload)); then head -c $((payload * 1048576)) /dev/urandom >"$build/usr/share/$name/payload"; fi
+  (cd "$build" && bsdtar -cf "$out/$name-$pkgver-any.pkg.tar" .PKGINFO usr)
+}
+
+# new_scenario NAME GOOARCHY_DEPENDS...
+# [gooarchy] serves the five packages the step requires, signed; [extra] serves Wayfire and two
+# payload dependencies, one pulled in only through the other. pacman's cache starts with one
+# unrelated archive that the step must leave alone.
+new_scenario() {
+  scenario=$1
+  shift
+  dir=$root/$scenario
+  mkdir -p "$dir"/{gooarchy,extra,state,build,cache,log}
+  make_package "$dir/gooarchy" gooarchy 1-1 0 "$@"
+  make_package "$dir/gooarchy" gooarchy-flavorings 1-1 "$payload_mib"
+  make_package "$dir/gooarchy" scottland 9.9.9-1 0 wayfire=0.11.0
+  make_package "$dir/gooarchy" xdg-desktop-portal-wlr-gooarchy 1-1 0
+  make_package "$dir/gooarchy" cua-driver 1-1 0
+  make_package "$dir/extra" wayfire 0.11.0-1 0
+  make_package "$dir/extra" e2e-payload 1-1 "$payload_mib" e2e-payload-lib
+  make_package "$dir/extra" e2e-payload-lib 1-1 "$payload_mib"
+  local package
+  for package in "$dir"/gooarchy/*.pkg.tar; do gpg --batch --yes --detach-sign --no-armor "$package"; done
+  make_package "$dir/cache" e2e-unrelated 1-1 0
+  cache_before=$(sha256sum "$dir/cache/e2e-unrelated-1-1-any.pkg.tar")
+  cat >/etc/pacman.conf <<CONF
+[options]
+Architecture = auto
+CacheDir = $dir/cache
+LogFile = $dir/log/pacman.log
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[extra]
+SigLevel = Never
+Server = file://$dir/extra
+CONF
+  rm -rf /tmp/gooarchy-repository-package.*
+}
+
+publish() {
+  repo-add -q "$dir/gooarchy/gooarchy.db.tar.gz" "$dir"/gooarchy/*.pkg.tar
+  repo-add -q "$dir/extra/extra.db.tar.gz" "$dir"/extra/*.pkg.tar
+}
+
+# Run the repository step as install.sh's run_logged does.
+run_step() {
+  mkdir -p "$dir/bin"
+  cat >"$dir/bin/sudo" <<'SHIM'
+#!/bin/bash
+printf '%s\n' "$*" >>"$E2E_DIR/sudo.log"
+exec "$@"
+SHIM
+  chmod 755 "$dir/bin/sudo"
+  status=0
+  local started=$SECONDS
+  (
+    export E2E_DIR=$dir PATH=$dir/bin:$PATH
+    export GOOARCHY_INSTALL GOOARCHY_PATH=$gooarchy_path GOOARCHY_STATE=$dir/state GOOARCHY_BUILD=$dir/build
+    export GOOARCHY_INSTALL_LOG_FILE=$dir/install.log
+    export GOOARCHY_REPOSITORY_URL=file://$dir/gooarchy/gooarchy.db
+    # A final-tag override keeps the fixture's scottland independent of the pinned release.
+    export GOOARCHY_SCOTTLAND_REF=v9.9.9
+    bash -eE -o pipefail -c 'source "$1"' bash "$GOOARCHY_INSTALL/packaging/repository.sh"
+  ) </dev/null >"$dir/run.log" 2>&1 || status=$?
+  elapsed=$((SECONDS - started))
+}
+
+check_untouched() {
+  [[ $(sha256sum "$dir/cache/e2e-unrelated-1-1-any.pkg.tar" 2>/dev/null) == "$cache_before" ]] ||
+    fail 'an existing archive in pacman cache changed'
+  ! compgen -G '/tmp/gooarchy-repository-package.*' >/dev/null || fail 'a temporary package cache was left behind'
+  [[ -z $(pacman -Qq 2>/dev/null | grep -E '^(gooarchy|e2e-|wayfire|scottland)') ]] || fail 'a package was installed'
+}
+cached() { [[ -s $dir/cache/$1 ]]; }
+closure='gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar e2e-payload-1-1-any.pkg.tar e2e-payload-lib-1-1-any.pkg.tar'
+
+# Journey 1: gooarchy depends on a Gooarchy package and an Arch package with its own dependency.
+new_scenario download strata-bin gooarchy-flavorings e2e-payload
+publish
+run_step
+[[ $status == 0 ]] || fail "repository step exited $status"
+grep -q '^pacman -Sw .*gooarchy/gooarchy$' "$dir/sudo.log" || fail 'the step did not download the bootstrap package'
+! grep -q -- '--cachedir' "$dir/sudo.log" || fail 'the bootstrap download used a separate cache'
+grep -q 'checking package integrity' "$dir/run.log" || fail 'pacman did not check the downloaded packages'
+bytes=0
+for archive in $closure; do
+  cached "$archive" || fail "pacman's cache does not hold $archive"
+  bytes=$((bytes + $(stat -c %s "$dir/cache/$archive")))
+done
+grep -Fq "bsdtar -xOf $dir/cache/gooarchy-1-1-any.pkg.tar usr/share/gooarchy/build-info" "$dir/sudo.log" ||
+  fail "build-info was not read from the archive in pacman's cache"
+grep -Fxq "GOOARCHY_REPOSITORY_SOURCE_COMMIT=$source_commit" "$dir/state/repository-plan.sh" ||
+  fail 'the repository plan did not record the build-info source commit'
+check_untouched
+# A later transaction over the same packages needs nothing from the servers.
+rm -f "$dir"/gooarchy/*.pkg.tar "$dir"/gooarchy/*.sig "$dir"/extra/*.pkg.tar
+pacman -Sw --noconfirm --assume-installed strata-bin=0 gooarchy/gooarchy >"$dir/reuse.log" 2>&1 ||
+  fail 'a later transaction could not use the cached archives'
+echo "PASS [$scenario]: cached gooarchy and its 3 dependencies ($bytes bytes) in ${elapsed}s, read source $source_commit, and a later transaction reused them with the archives gone from the servers"
+
+# Journey 2: a gooarchy archive whose signature does not match is refused before build-info.
+new_scenario bad-signature strata-bin gooarchy-flavorings e2e-payload
+printf 'tampered' >>"$dir/gooarchy/gooarchy-1-1-any.pkg.tar"
+publish
+run_step
+[[ $status == 1 ]] || fail "repository step exited $status, expected the refused download"
+grep -Fq "Gooarchy can't install here: the gooarchy package could not be downloaded from file://$dir/gooarchy/gooarchy.db; no package was installed or built." \
+  "$dir/run.log" || fail 'the download refusal message is missing'
+grep -Eiq 'signature|PGP' "$dir/run.log" || fail 'pacman did not report the signature failure'
+! grep -Fq 'bsdtar -xOf' "$dir/sudo.log" || fail 'build-info was read from an archive with a bad signature'
+[[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
+check_untouched
+echo "PASS [$scenario]: refused the gooarchy archive with a bad signature before reading build-info"
+
+# Journey 3: a dependency archive the server no longer has stops the step at the download.
+new_scenario missing-archive strata-bin gooarchy-flavorings e2e-payload
+publish
+rm -f "$dir/extra/e2e-payload-lib-1-1-any.pkg.tar"
+run_step
+[[ $status == 1 ]] || fail "repository step exited $status, expected the failed download"
+grep -Fq "Gooarchy can't install here: the gooarchy package could not be downloaded from file://$dir/gooarchy/gooarchy.db; no package was installed or built." \
+  "$dir/run.log" || fail 'the download failure message is missing'
+! grep -Fq 'bsdtar -xOf' "$dir/sudo.log" || fail 'the step continued past the failed download'
+[[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
+check_untouched
+echo "PASS [$scenario]: stopped at the bootstrap download when a dependency archive could not be fetched"
+
+# Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
+new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
+publish
+run_step
+[[ $status != 0 ]] || fail 'repository step succeeded without a dependency'
+grep -Fq "unable to satisfy dependency 'e2e-missing' required by gooarchy" "$dir/run.log" ||
+  fail 'pacman did not report the missing dependency'
+! grep -q '^pacman -Sw ' "$dir/sudo.log" || fail 'the step downloaded packages despite the missing dependency'
+[[ ! -e $dir/state/repository-plan.sh ]] || fail 'a repository plan was written'
+check_untouched
+echo "PASS [$scenario]: stopped at resolution of the missing dependency before any download"
+
+echo 'Gooarchy bootstrap download passed with real pacman'
