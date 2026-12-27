@@ -944,14 +944,17 @@ cmd_rebuild_check() {
   local reinstalled read_status=0
   reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log || { s=$?; [ "$s" -eq 1 ] || exit "$s"; }') ||
     read_status=$?
+  # Back on the signed default, Scottland is the repository copy and --needed leaves it
+  # in place, so a rerun is judged by its exit and an unchanged plugin. The reinstall
+  # count is recorded for the log; an unreadable pacman.log still fails the check.
   ok=0
   if ((read_status)); then
     reinstalled="unreadable (status $read_status)"
-  elif [[ $status == 0 && $reinstalled -gt 0 && -n $d && $d == "$c" ]]; then
+  elif [[ $status == 0 && -n $d && $d == "$c" ]]; then
     ok=1
   fi
-  hcheck "an identical rebuild is installed too (not skipped as already installed)" "$ok" \
-    "pacman.log 'reinstalled scottland': $reinstalled; now: $d"
+  hcheck "rerunning on the signed default exits 0 and keeps the installed plugin" "$ok" \
+    "exit $status; pacman.log 'reinstalled scottland': $reinstalled; before: $c; now: $d"
   guest 'pacman -Qi scottland | grep -E "^(Version|Depends On)"' | tee "$out/scottland-package.txt" >&2
   hcheck "the scottland package depends on the exact Wayfire it was built for" \
     "$(grep -q 'wayfire=[0-9]' "$out/scottland-package.txt" && echo 1 || echo 0)"
