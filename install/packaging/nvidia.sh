@@ -239,7 +239,9 @@ nvidia_check_repo_versions() {
     if [[ $installed != "$available" ]]; then
       mismatches+=("$name $installed (repository $available)")
     fi
-    if [[ $name != nvidia-utils && -n $utils_version && $installed != "$utils_version" ]]; then
+    # Arch rebuilds prebuilt modules for each kernel, so their pkgrel need not match nvidia-utils.
+    if [[ $name != nvidia-utils && -n $utils_version &&
+          $(nvidia_module_version_from_package "$installed") != "$(nvidia_module_version_from_package "$utils_version")" ]]; then
       mismatches+=("$name $installed (driver version $utils_version)")
     fi
   done
