@@ -57,20 +57,23 @@ echo "Baseline: $(wc -l <"$evidence/baseline.txt") packages installed."
 
 # 1. A failed build changes nothing. makepkg uses a source file already in SRCDEST, so a corrupt
 # release tarball there fails the recipe's checksum after the stage has checked out the pin.
-scenario=failed-build
 corrupt=$root/corrupt-sources
 mkdir -p "$corrupt"
 echo 'not the Strata release' >"$corrupt/strata-0.20.1-x86_64-unknown-linux-gnu.tar.gz"
 chown -R "$builder" "$corrupt"
-if stage "${install_dirs[0]}" "$scenario" SRCDEST="$corrupt"; then
-  fail "the stage succeeded with a corrupt Strata release tarball"
-fi
-grep -q 'FAILED' "$evidence/$scenario.log" || fail "the stage did not fail on the tarball's checksum"
-grep -q 'packaging/strata.sh failed' "$evidence/$scenario.log" || fail "run_logged did not report the failed step"
-package_manifest >"$evidence/$scenario-after.txt"
-diff -u "$evidence/baseline.txt" "$evidence/$scenario-after.txt" >&2 ||
-  fail "the failed build changed the installed packages"
-echo "A failed Strata build (bad checksum) left the installed packages unchanged."
+for i in "${!install_dirs[@]}"; do
+  scenario=failed-build-$i
+  install=${install_dirs[$i]}
+  if stage "$install" "$scenario" SRCDEST="$corrupt"; then
+    fail "the stage from $install succeeded with a corrupt Strata release tarball"
+  fi
+  grep -q 'FAILED' "$evidence/$scenario.log" || fail "the stage did not fail on the tarball's checksum"
+  grep -q 'packaging/strata.sh failed' "$evidence/$scenario.log" || fail "run_logged did not report the failed step"
+  package_manifest >"$evidence/$scenario-after.txt"
+  diff -u "$evidence/baseline.txt" "$evidence/$scenario-after.txt" >&2 ||
+    fail "the failed build changed the installed packages"
+  echo "Failed build $i ($install): bad checksum, installed packages unchanged."
+done
 
 # 2. Each revision's stage installs strata-bin from the pin and only what it needs.
 for i in "${!install_dirs[@]}"; do
