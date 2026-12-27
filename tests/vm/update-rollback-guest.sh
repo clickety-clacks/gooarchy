@@ -8,13 +8,17 @@
 # looks for them; the fixture repository offers Wayfire 1.1. Gooarchy's source tool, snapshot tool
 # and Scottland build step are stand-ins: the build step installs a different matched pair
 # (Scottland and Sunlight for Wayfire 1.1) and then fails. The update must report the failure and
-# restore Wayfire 1.0, Scottland and Sunlight in one pacman transaction.
+# restore Wayfire 1.0, Scottland and Sunlight in one pacman transaction. The repository also offers
+# a newer scottland-sunlight, which the update's Arch upgrade must not swap in.
 set -euo pipefail
-control=${1:-}
+control=${1:-}       # earlier revision without the Sunlight restore (rollback control)
+hold_control=${2:-}  # earlier revision without the Sunlight hold (hold control)
 checkout=$PWD
 w=$HOME/update-rollback
 ev=$w/evidence
-[[ ! -d $w/control-source ]] || git -C "$checkout" worktree remove --force "$w/control-source"
+for source in "$w/control-source" "$w/hold-control-source"; do
+  [[ ! -d $source ]] || git -C "$checkout" worktree remove --force "$source"
+done
 rm -rf "$w"
 mkdir -p "$w"/{build,pkgs,rebuilt,repo,tools,checkout/install/packaging,checkout/system-tools/update} "$ev"
 failures=0
@@ -28,7 +32,8 @@ installed() { pacman -Q "$@" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 # The minimal cloud image has neither Git nor a build toolchain.
 sudo -n pacman -Syu --needed --noconfirm git base-devel rust >"$ev/toolchain.log" 2>&1
 echo "revision under test: $(git -C "$checkout" rev-parse HEAD)" | tee "$ev/revision.txt"
-[[ -z $control ]] || echo "control revision: $control" | tee -a "$ev/revision.txt"
+[[ -z $control ]] || echo "rollback control revision: $control" | tee -a "$ev/revision.txt"
+[[ -z $hold_control ]] || echo "hold control revision: $hold_control" | tee -a "$ev/revision.txt"
 
 build_update() { # build_update SOURCE_DIR TARGET_DIR DEST
   (cd "$1/system-tools" &&
@@ -36,12 +41,14 @@ build_update() { # build_update SOURCE_DIR TARGET_DIR DEST
   install -m755 "$2/release/gooarchy-update" "$3"
 }
 build_update "$checkout" "$w/target" "$w/tools/gooarchy-update"
-if [[ -n $control ]]; then
-  mkdir -p "$w/control-tools"
-  # The tools' build reads its commit from Git, so the control needs a real checkout.
-  git -C "$checkout" worktree add -q --detach "$w/control-source" "$control"
-  build_update "$w/control-source" "$w/target-control" "$w/control-tools/gooarchy-update"
-fi
+build_control() { # build_control NAME REVISION
+  mkdir -p "$w/$1-tools"
+  # The tools' build reads its commit from Git, so a control needs a real checkout.
+  git -C "$checkout" worktree add -q --detach "$w/$1-source" "$2"
+  build_update "$w/$1-source" "$w/target-$1" "$w/$1-tools/gooarchy-update"
+}
+[[ -z $control ]] || build_control control "$control"
+[[ -z $hold_control ]] || build_control hold-control "$hold_control"
 
 # Fixture packages: each owns one file, so only their versions and dependencies matter.
 mkpkg() { # mkpkg NAME VERSION RELEASE DEST [DEPENDS...]
@@ -59,6 +66,8 @@ mkpkg wayfire 1.0 1 "$w/pkgs"
 mkpkg scottland 1.0.wf1.0 1 "$w/pkgs" wayfire=1.0
 mkpkg scottland-sunlight 1.0.wf1.0 1 "$w/pkgs" scottland=1.0.wf1.0-1
 mkpkg wayfire 1.1 1 "$w/repo"
+# The repository's own Sunlight is newer than the local one; the Arch upgrade must leave it alone.
+mkpkg scottland-sunlight 2.0 1 "$w/repo" scottland=2.0-1
 mkpkg scottland 1.0.wf1.1 1 "$w/rebuilt" wayfire=1.1
 mkpkg scottland-sunlight 1.0.wf1.1 1 "$w/rebuilt" scottland=1.0.wf1.1-1
 # gooarchy update refreshes archlinux-keyring with --needed; offer the installed version.
@@ -130,7 +139,9 @@ echo 'fixture Scottland build: failing after the install' >&2
 exit 1
 STEP
 chmod +x "$w"/tools/gooarchy-*
-if [[ -n $control ]]; then cp "$w"/tools/gooarchy-{source,boot,software} "$w/control-tools/"; fi
+for tools in "$w/control-tools" "$w/hold-control-tools"; do
+  [[ ! -d $tools ]] || cp "$w"/tools/gooarchy-{source,boot,software} "$tools/"
+done
 
 run_update() { # run_update TOOLS LABEL; sets rc, log
   local tools=$1 label=$2 start
@@ -144,9 +155,22 @@ run_update() { # run_update TOOLS LABEL; sets rc, log
 }
 has() { grep -qF -- "$1" "$2" && echo 1 || echo 0; }
 
+# The newer repository Sunlight is a real upgrade candidate before the update runs.
+candidate=$(pacman -Qu 2>/dev/null | grep '^scottland-sunlight ' || true)
+check "pacman sees the repository's newer Sunlight as an upgrade for the local one" \
+  "$([[ $candidate == 'scottland-sunlight 1.0.wf1.0-1 -> 2.0-1' ]] && echo 1 || echo 0)" "${candidate:-none}"
+# Pacman's log up to the stand-in build step's own transaction: the Arch upgrade alone.
+before_build() { awk -v rebuilt="$w/rebuilt/" 'index($0, "Running") && index($0, rebuilt) { exit } { print }' "$1"; }
 run_update "$w/tools" update
 check "the update fails" "$([[ $rc != 0 ]] && echo 1 || echo 0)" "exit $rc"
 check "Wayfire 1.1 was installed by the update" "$(has 'upgraded wayfire (1.0-1 -> 1.1-1)' "$log")"
+held=$(grep -F 'scottland-sunlight: ignoring package upgrade (1.0.wf1.0-1 => 2.0-1)' "$ev/update.log" || true)
+touched=$(before_build "$log" | grep -E '\] (upgraded|installed|removed|downgraded|reinstalled) scottland(-sunlight)? ' || true)
+check "the Arch upgrade holds the local Sunlight back from the repository's newer one" \
+  "$([[ -n $held ]] && echo 1 || echo 0)" "${held:-no ignore notice from pacman}"
+check "Scottland and Sunlight stay the local pair through the Arch upgrade" \
+  "$([[ -z $touched && -n $(before_build "$log" | grep -F 'upgraded wayfire (1.0-1 -> 1.1-1)') ]] && echo 1 || echo 0)" \
+  "${touched:-no Scottland or Sunlight transaction before the build step}"
 check "the build step installed a different matched Scottland and Sunlight" \
   "$(( $(has 'upgraded scottland (1.0.wf1.0-1 -> 1.0.wf1.1-1)' "$log") & $(has 'upgraded scottland-sunlight (1.0.wf1.0-1 -> 1.0.wf1.1-1)' "$log") ))"
 restore=$(grep -F "Running '" "$log" | grep -F ' -U ' | grep -F update-recovery/wayfire-1.0-1 |
@@ -162,13 +186,30 @@ check "the update reports the build failure and the restore" \
 check "the update stops before AUR updates" "$(( 1 - $(has 'fixture gooarchy-software: reached' "$ev/update.log") ))"
 
 if [[ -n $control ]]; then
-  # The same fixture through the earlier gooarchy-update: recorded, not part of the verdict.
+  # The same fixture through an earlier gooarchy-update that saves and restores only Wayfire and
+  # Scottland: the rebuilt Sunlight then blocks the restore.
   if [[ $(installed wayfire scottland scottland-sunlight) != "$pair" ]]; then install_pair; fi
   run_update "$w/control-tools" control
-  echo "CONTROL $control: exit $rc; restore message: $(grep -m1 -oE 'restored the previous[^.]*|restoring the previous desktop packages also failed' "$ev/control.log" || echo none); installed: $(installed wayfire scottland scottland-sunlight)" |
-    tee -a "$ev/results.txt"
+  check "rollback control $control: it cannot restore the pair" \
+    "$(has 'restoring the previous desktop packages also failed' "$ev/control.log")" \
+    "exit $rc; installed: $(installed wayfire scottland scottland-sunlight)"
+fi
+if [[ -n $hold_control ]]; then
+  # An earlier gooarchy-update whose Arch upgrade ignores only Scottland. It looks for the core's
+  # archive only in the older build directory, so give it a copy there.
+  if [[ $(installed wayfire scottland scottland-sunlight) != "$pair" ]]; then install_pair; fi
+  old_build=$HOME/.cache/gooarchy/build/scottland/packaging/arch
+  mkdir -p "$old_build"
+  cp "$recipe"/scottland-*.pkg.tar.zst "$old_build/"
+  run_update "$w/hold-control-tools" hold-control
+  swapped=$(before_build "$log" | grep -F 'upgraded scottland-sunlight (1.0.wf1.0-1 -> 2.0-1)' || true)
+  check "hold control $hold_control: its Arch upgrade replaces the local Sunlight with the repository's" \
+    "$([[ -n $swapped ]] && echo 1 || echo 0)" "${swapped:-not replaced; exit $rc}"
+  rm -rf -- "$old_build"
 fi
 sudo -n install -m644 "$ev/pacman.conf.before" /etc/pacman.conf
-[[ -z $control ]] || git -C "$checkout" worktree remove --force "$w/control-source"
+for source in "$w/control-source" "$w/hold-control-source"; do
+  [[ ! -d $source ]] || git -C "$checkout" worktree remove --force "$source"
+done
 echo "failures: $failures" | tee -a "$ev/results.txt"
 exit $((failures > 0))
