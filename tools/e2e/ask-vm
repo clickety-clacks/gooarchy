@@ -14,6 +14,8 @@ sed "s/@ASK_REVISION@/$3/g" > "$disk/seed/user-data" <<'CLOUD'
 #cloud-config
 bootcmd:
   - [systemctl, mask, --now, systemd-time-wait-sync.service]
+  # Keep the serial login prompt from hanging up the journey's console output.
+  - [systemctl, mask, --now, serial-getty@ttyS0.service]
 runcmd:
   - |
     (
