@@ -996,7 +996,9 @@ cmd_rebuild_check() {
   ksc=$(sunlight_scheduler)
   ok=0
   read -r owner owner_version noon midnight <<<"$ksc"
-  [[ -n $sa && $sc == "$sa" && ( $sa == absent || ( $sc == *Signature* &&
+  # Compare the version, not pacman's "Validated By" wording: a first install downloaded from the
+  # repository reads "SHA-256 Sum  Signature", a reinstall from the cache reads "Signature".
+  [[ -n $sa && -n $sc && ${sc%%|*} == "${sa%%|*}" && ( $sa == absent || ( $sc == *Signature* &&
     ${owner:-} == scottland-sunlight && ${owner_version:-} == "${sa%%|*}" ) ) &&
     ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
   hcheck "Sunlight comes back as the signed repository copy first installed, and works" "$ok" \
