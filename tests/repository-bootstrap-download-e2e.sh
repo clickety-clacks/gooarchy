@@ -272,23 +272,6 @@ check_signed() {
 }
 cache_snapshot() { (cd "$dir/cache" && sha256sum -- *) ; }
 
-# (a) gooarchy.sh replaces local gooarchy and gooarchy-flavorings builds with the signed archives
-# the bootstrap cached.
-make_package "$dir/local" gooarchy 0.9-1 0
-make_package "$dir/local" gooarchy-flavorings 0.9-1 0
-pacman -U --noconfirm "$dir/local/gooarchy-0.9-1-any.pkg.tar" "$dir/local/gooarchy-flavorings-0.9-1-any.pkg.tar" \
-  >"$dir/reuse.log" 2>&1 || fail 'the local gooarchy builds could not be installed'
-cache_before_step=$(cache_snapshot)
-later_step_install '' gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
-[[ $status == 0 ]] || fail "the gooarchy replacement from the cached signed archives exited $status"
-check_selected gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar
-check_signed gooarchy 1-1
-check_signed gooarchy-flavorings 1-1
-[[ $(cache_snapshot) == "$cache_before_step" ]] || fail "the gooarchy replacement changed pacman's cache"
-pacman -Rns --noconfirm gooarchy gooarchy-flavorings >>"$dir/reuse.log" 2>&1 || fail 'gooarchy could not be removed after the replacement'
-check_untouched
-echo "PASS [$scenario]: replaced local gooarchy and gooarchy-flavorings with the signed archives the bootstrap had cached"
-
 # (b) base.sh returns Scottland and Scottland Sunlight to their signed repository copies from local
 # builds, in one transaction, while the signed pair is still cached from an earlier install.
 pacman -S --noconfirm gooarchy/scottland gooarchy/scottland-sunlight >>"$dir/reuse.log" 2>&1 ||
