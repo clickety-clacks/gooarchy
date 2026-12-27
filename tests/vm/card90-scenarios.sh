@@ -212,7 +212,7 @@ case "$case_name" in
     local_update_preflight
     missing_pkg=$1; missing_ver=$(pkgver "$missing_pkg"); before=$(pair)
     mapfile -t caches < <(pacman-conf CacheDir)
-    caches+=("$HOME/.cache/gooarchy/update-recovery" "$HOME/.cache/gooarchy/build/scottland/packaging/arch")
+    caches+=("$HOME/.cache/gooarchy/update-recovery" "$HOME/.cache/gooarchy/build/scottland/packaging/arch" "$HOME/.cache/gooarchy/build/scottland-recipe")
     found=0
     for dir in "${caches[@]}"; do
       [[ -d $dir ]] || continue

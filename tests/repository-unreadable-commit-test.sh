@@ -165,11 +165,10 @@ case ${1:-} in
       printf '%s %s\n' "$name" "$filename"
       exit 0
     fi
-    cache=
+    cache=$TEST_PACMAN_CACHE
     while (($#)); do
       if [[ $1 == --cachedir ]]; then cache=$2; shift 2; else shift; fi
     done
-    [[ -n $cache ]]
     printf 'package fixture\n' >"$cache/$filename"
     ;;
   -Qq | -Q | -Qi) exec bash "$TEST_QUERY_FIXTURE" "$@" ;;
@@ -202,6 +201,10 @@ cat >"$tmp/bin/bsdtar" <<'EOF'
 #!/usr/bin/env bash
 printf 'source 0123456789abcdef0123456789abcdef01234567\n'
 EOF
+cat >"$tmp/bin/pacman-conf" <<'EOF'
+#!/usr/bin/env bash
+[[ $* == CacheDir ]] && printf '%s/\n' "$TEST_PACMAN_CACHE"
+EOF
 cat >"$tmp/bin/pacman-key" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -209,7 +212,7 @@ EOF
 cat >"$tmp/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 case ${1:-} in
-  pacman | pacman-key | bsdtar) exec "$@" ;;
+  pacman | pacman-key | bsdtar | test) exec "$@" ;;
   install | mv) exit 0 ;;
   rm)
     if [[ " $* " == *' /etc/'* ]]; then exit 0; fi
@@ -253,7 +256,8 @@ export GOOARCHY_BUILD=$tmp/build
 export GOOARCHY_STATE=$tmp/state
 export GOOARCHY_INSTALL_LOG_FILE=$tmp/install.log
 export TEST_BUILD_CALLS=$tmp/build-calls.log
-export TEST_TMPDIR=$tmp
+export TEST_TMPDIR=$tmp TEST_PACMAN_CACHE=$tmp/pacman-cache
+mkdir -p "$TEST_PACMAN_CACHE"
 export TEST_SOURCE_ROOT=$tmp/scottland-source
 export TEST_SOURCE_MANIFEST=$tmp/scottland-source/Cargo.toml
 export TEST_QUERY_FIXTURE="$repo_root/tests/fixtures/pacman-query.sh"

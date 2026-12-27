@@ -6,14 +6,14 @@
 # Keep this final upstream tag and package version aligned. RCs, branches, and raw commits are
 # unsupported source selectors.
 pkgname=gooarchy-flavorings
-_tag=v0.2.2
-pkgver=0.2.2
+_tag=v0.2.4
+pkgver=0.2.4
 pkgrel=1
 # Expected identity for the selected final tag. These values validate the tag and any imported
 # package receipt; _tag remains the sole source selector.
-_upstream_commit=04c504b3fcc0ef80f82fa3a94c991ffc424f57c0
-_upstream_tree=97b43ad0e826a93033d08799e0d5c56bbcfe48ad
-_upstream_archive_sha256=24cc0f42760eeaffdd75578b69e28e398f86a966ed1f25fb8ee865b8347e16df
+_upstream_commit=3184c8d6172499281969063da2ecb0aec0da50fc
+_upstream_tree=3406f7bbfaac500d9c24c9688fa74ea37d2af685
+_upstream_archive_sha256=b1d69b33675aba449ed5024602c68082e7c2a1505a10ebc8171abb5bba26348d
 pkgdesc="Gooarchy's curated defaults for Scottland and its apps"
 arch=('any')
 url="https://github.com/clickety-clacks/gooarchy-flavorings.git"

@@ -51,7 +51,13 @@ pacman() {
       fi
       ;;
     -Sw)
-      if [[ $assumed == strata-bin=0 ]]; then return 0; fi
+      if [[ $assumed == strata-bin=0 ]]; then
+        [[ " $* " != *' --cachedir '* ]] || {
+          echo "the bootstrap download must use pacman's configured cache" >&2
+          return 1
+        }
+        return 0
+      fi
       for argument in "$@"; do
         if [[ $target == --cachedir ]]; then
           cachedir=$argument
@@ -76,9 +82,15 @@ pacman() {
 }
 
 sudo() {
-  [[ ${1:-} == pacman ]] || { echo "unexpected sudo command: $*" >&2; return 1; }
-  shift
-  pacman "$@"
+  case ${1:-} in
+    pacman | test) "$@" ;;
+    *) echo "unexpected sudo command: $*" >&2; return 1 ;;
+  esac
+}
+
+pacman-conf() {
+  [[ $* == CacheDir ]] || { echo "unexpected pacman-conf query: $*" >&2; return 1; }
+  printf '%s\n' "$test_root/configured-cache/"
 }
 
 filename=$(repository_gooarchy_bootstrap_filename)
@@ -86,7 +98,7 @@ filename=$(repository_gooarchy_bootstrap_filename)
   echo "unexpected bootstrap package filename: $filename" >&2
   exit 1
 }
-download_repository_gooarchy_bootstrap "$test_root/cache"
+download_repository_gooarchy_bootstrap
 
 download_repository_packages "$test_root/cache" \
   gooarchy/xdg-desktop-portal-wlr-gooarchy=1-1 \

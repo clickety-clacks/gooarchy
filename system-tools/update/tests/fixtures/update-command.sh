@@ -43,10 +43,14 @@ case "$command" in
         [ -z "${FAIL_SYU:-}" ] || exit 8
         ;;
       -U)
-        [ "$2" = "--noconfirm" ] && [ "$3" = "--" ] && [ "$#" -eq 5 ] || exit 64
+        [ "$2" = "--noconfirm" ] && [ "$3" = "--" ] && [ "$#" -ge 5 ] || exit 64
         [ -z "${FAIL_RESTORE:-}" ] || exit 9
-        cat "$4" > installed/wayfire
-        cat "$5" > installed/scottland
+        shift 3
+        # Each fixture archive holds its "name version" row; one transaction installs them all.
+        for archive do
+          read -r name version < "$archive"
+          echo "$name $version" > "installed/$name"
+        done
         if [ -n "${MISMATCH:-}" ]; then echo 'scottland wrong' > installed/scottland; fi
         ;;
       *) exit 64 ;;

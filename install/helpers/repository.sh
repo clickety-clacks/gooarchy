@@ -131,15 +131,15 @@ repository_gooarchy_bootstrap_filename() {
   printf '%s\n' "$gooarchy_filename"
 }
 
+# Download into pacman's configured cache so the later install steps reuse the validated archives.
 download_repository_gooarchy_bootstrap() {
-  local cache=$1
-  sudo pacman -Sw --nodeps --assume-installed strata-bin=0 --noconfirm --cachedir "$cache" gooarchy/gooarchy
+  sudo pacman -Sw --nodeps --assume-installed strata-bin=0 --noconfirm gooarchy/gooarchy
 }
 
 download_repository_packages() {
-  local cache=$1 filename_output package filename target target_package index
+  local cache=$1 filename_output package filename target target_package index archive dir
   shift
-  local -a package_names=() filenames=()
+  local -a package_names=() filenames=() caches=()
   REPOSITORY_PACKAGE_ARCHIVES=()
 
   for target in "$@"; do
@@ -183,11 +183,19 @@ download_repository_packages() {
   done
 
   sudo pacman -Sw --nodeps --noconfirm --cachedir "$cache" "$@" || return 1
+  # pacman searches --cachedir ahead of its configured cache directories and validates an archive
+  # already cached there in place, so take each archive from the first directory where pacman, as
+  # root, finds it as a regular file.
+  mapfile -t caches < <(printf '%s\n' "$cache"; pacman-conf CacheDir)
   for filename in "${filenames[@]}"; do
-    if [[ ! -s $cache/$filename ]]; then
+    archive=
+    for dir in "${caches[@]}"; do
+      sudo test -f "${dir%/}/$filename" && { archive=${dir%/}/$filename; break; }
+    done
+    if [[ -z $archive ]]; then
       echo "Pacman did not cache Gooarchy repository package $filename." >&2
       return 1
     fi
-    REPOSITORY_PACKAGE_ARCHIVES+=("$cache/$filename")
+    REPOSITORY_PACKAGE_ARCHIVES+=("$archive")
   done
 }

@@ -252,30 +252,33 @@ def parse_package_info(text: str, source: str) -> dict[str, str]:
     }
 
 
-def package_info(path: Path) -> dict[str, str]:
+def archive_member(path: Path, member: str, description: str) -> str:
     completed = subprocess.run(
-        ["bsdtar", "-xOf", str(path), ".PKGINFO"],
+        ["bsdtar", "-xOf", str(path), member],
         check=False,
         capture_output=True,
         text=True,
     )
     if completed.returncode != 0:
-        fail(f"cannot read package metadata from {path.name}")
-    return parse_package_info(completed.stdout, path.name)
+        fail(f"cannot read {description} from {path.name}")
+    return completed.stdout
+
+
+def package_metadata(path: Path) -> tuple[dict[str, str], list[str]]:
+    """Read .PKGINFO once for both the package identity and its dependencies."""
+    text = archive_member(path, ".PKGINFO", "package metadata")
+    depends = [line.split(" = ", 1)[1] for line in text.splitlines() if line.startswith("depend = ")]
+    return parse_package_info(text, path.name), depends
+
+
+def package_info(path: Path) -> dict[str, str]:
+    return parse_package_info(archive_member(path, ".PKGINFO", "package metadata"), path.name)
 
 
 def build_info_details(path: Path) -> dict[str, Any]:
     """Read both build identity and installed package records from .BUILDINFO."""
-    completed = subprocess.run(
-        ["bsdtar", "-xOf", str(path), ".BUILDINFO"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        fail(f"cannot read build metadata from {path.name}")
     fields: dict[str, list[str]] = {}
-    for line in completed.stdout.splitlines():
+    for line in archive_member(path, ".BUILDINFO", "build metadata").splitlines():
         if " = " not in line:
             continue
         key, value = line.split(" = ", 1)
@@ -297,22 +300,6 @@ def build_info(path: Path) -> dict[str, str]:
     identity = build_info_details(path)
     del identity["installed"]
     return identity
-
-
-def package_dependencies(path: Path) -> list[str]:
-    completed = subprocess.run(
-        ["bsdtar", "-xOf", str(path), ".PKGINFO"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        fail(f"cannot read package metadata from {path.name}")
-    return [
-        line.split(" = ", 1)[1]
-        for line in completed.stdout.splitlines()
-        if line.startswith("depend = ")
-    ]
 
 
 def scottland_pair_manifest_path() -> Path:
@@ -472,7 +459,8 @@ def verify_scottland_pair_package(
         "name": package["name"], "version": package["version"],
         "arch": package["architecture"], "packager": package["packager"],
     }
-    if package_info(archive) != expected_info:
+    info, depends = package_metadata(archive)
+    if info != expected_info:
         fail(f"Scottland .PKGINFO does not match its pinned identity: {package['name']}")
     expected_build = {
         "name": package["name"], "version": package["version"],
@@ -486,7 +474,7 @@ def verify_scottland_pair_package(
     installed_wayfire = [value for value in build["installed"] if value.startswith("wayfire-")]
     if installed_wayfire != [expected_wayfire]:
         fail(f"Scottland .BUILDINFO does not match its pinned build evidence: {package['name']}")
-    if package_dependencies(archive).count(package["required_dependency"]) != 1:
+    if depends.count(package["required_dependency"]) != 1:
         fail(f"Scottland dependency metadata does not match its pin: {package['name']}")
 
 
@@ -828,14 +816,15 @@ def verify_cua_driver_input(archive: Path, manifest_path: Path, recipe_path: Pat
         "arch": "x86_64",
         "packager": "Gooarchy",
     }
-    if package_info(archive) != package_expected:
+    info, depends = package_metadata(archive)
+    if info != package_expected:
         fail("prebuilt cua-driver .PKGINFO does not match its reviewed package identity")
     if build_info(archive) != {
         **package_expected,
         "pkgbuild_sha256": manifest["pkgbuild_sha256"],
     }:
         fail("prebuilt cua-driver .BUILDINFO does not match its reviewed build identity")
-    if package_dependencies(archive) != expected["depends"]:
+    if depends != expected["depends"]:
         fail("prebuilt cua-driver dependencies do not match its current recipe")
     return manifest
 

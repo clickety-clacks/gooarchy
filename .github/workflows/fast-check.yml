@@ -45,3 +45,23 @@ jobs:
         run: python3 tests/network-install-failure-test.py
       - name: Check every packaged system tool version flag
         run: python3 tests/system-tools-version-flags.py
+
+  nvidia-pacman-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check NVIDIA installed-package identity with real pacman
+        run: bash tests/nvidia-pacman-identity-e2e.sh
+
+  repository-bootstrap-download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the base tools the repository step uses
+        run: pacman -Sy --noconfirm --needed diffutils
+      - name: Check the repository step's bootstrap download with real pacman
+        run: bash tests/repository-bootstrap-download-e2e.sh

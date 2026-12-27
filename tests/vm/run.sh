@@ -12,9 +12,9 @@
 #   tests/vm/run.sh boot    fresh disk from the cloud image, boot, wait for a guest command channel
 #   tests/vm/run.sh install copy this checkout in; ./install.sh made to fail at one step first, then
 #                           run again (it must recover); with --autologin
-#   tests/vm/run.sh rebuild-check   rebuild Scottland at another commit with the same upstream
-#                           version and back, plus an identical rebuild; the installed plugin must
-#                           follow each time
+#   tests/vm/run.sh rebuild-check   rebuild Scottland from a branch pin, return to the signed
+#                           default and rerun it; the installed plugin and Sunlight must follow
+#                           each time, and the default must come back as the signed repository copy
 #   tests/vm/run.sh reboot  reboot the guest and wait for the new boot
 #   tests/vm/run.sh check   check the running session (guest-check.py); screenshots and logs
 #   tests/vm/run.sh login-check     password logins typed at the consoles (login-check.py)
@@ -598,9 +598,8 @@ prepare_guest() {
          sudo sed -i -e "s|^#\\?CacheDir.*|CacheDir = /var/cache/pacman/vm-test/|" \
                      -e "s|^#\\?ParallelDownloads.*|ParallelDownloads = 3\\nDisableDownloadTimeout\\nDisableSandbox|" /etc/pacman.conf'
   guest 'grep -E "^(CacheDir|ParallelDownloads|DisableDownloadTimeout|DisableSandbox)" /etc/pacman.conf' >&2
-  # The cloud image is a minimal install; make sure its package databases are current before the
-  # installer runs, as a freshly installed system's would be.
-  guest "sudo $(guest_proxy_env) pacman -Sy --noconfirm >/dev/null"
+  # Follow the documented Git prerequisite on the minimal Arch image.
+  guest "sudo $(guest_proxy_env) pacman -Syu --needed --noconfirm git"
 }
 
 copy_checkout() {
@@ -912,6 +911,25 @@ plugin_state() {
            "$(sha256sum "$(pacman -Qlq scottland | grep "/libscottland.so$")" | cut -c1-16)"'
 }
 
+# Installed Sunlight as "version|validated by", or "absent"; empty when the guest can't be read.
+sunlight_state() {
+  guest 'if pacman -Q scottland-sunlight >/dev/null 2>&1; then
+           printf "%s|%s\n" "$(pacman -Q scottland-sunlight | cut -d" " -f2)" \
+             "$(pacman -Qi scottland-sunlight | sed -n "s/^Validated By *: *//p")"
+         else echo absent; fi'
+}
+
+# Who owns the Sunlight scheduler and its autostart hook, and whether it computes a June noon and
+# midnight in London as light and dark: "<package> <version> <noon> <midnight>", "missing" when
+# the hook or scheduler isn't installed, empty when the guest can't be read.
+sunlight_scheduler() {
+  guest 'h=/usr/lib/scottland/autostart.d/07-solar-theme s=/usr/lib/scottland/libexec/scottland-solar-theme
+         if [ -x "$h" ] && [ -x "$s" ] && grep -q scottland-solar-theme "$h"; then
+           printf "%s %s %s %s\n" "$(pacman -Qoq "$s")" "$(pacman -Qo "$s" | awk "{print \$NF}")" \
+             "$("$s" mode 2026-06-21T12:00:00+00:00 51.5 0 2>&1)" "$("$s" mode 2026-06-21T00:00:00+00:00 51.5 0 2>&1)"
+         else echo missing; fi'
+}
+
 cmd_rebuild_check() {
   # A branch rebuild (or one for another Wayfire) must still replace the installed plugin, and
   # the package version must say what was built.
@@ -919,32 +937,91 @@ cmd_rebuild_check() {
   local out; out=$(artifacts)
   local other=${GOOARCHY_VM_REBUILD_REF:-0.3}
   local other_kind=${GOOARCHY_VM_REBUILD_REF_KIND:-branch}
-  local a b c d other_commit default_version status=0
+  local a b c d other_commit default_version status=0 sa sb sc sd a_validated c_validated ksb ksc
+  local owner owner_version noon midnight
   a=$(plugin_state)
+  sa=$(sunlight_state)
+  a_validated=$(guest 'pacman -Qi scottland | sed -n "s/^Validated By *: *//p"')
   guest "cd ~/gooarchy && GOOARCHY_SCOTTLAND_REF=$other GOOARCHY_SCOTTLAND_REF_KIND=$other_kind $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-b.log" 2>&1 || status=$?
   b=$(plugin_state)
   other_commit=$(guest "awk -F '\t' '\$1 == \"scottland\" { ref = \$3 } END { print ref }' ~/.local/state/gooarchy/builds.tsv")
   local ok=0
-  [[ $status == 0 && $other_commit =~ ^[[:xdigit:]]{40}$ &&
+  # cmd_rebuild_check runs with set -e suspended (see all), so an unread state must fail here.
+  [[ $status == 0 && -n $a && -n $b && $other_commit =~ ^[[:xdigit:]]{40}$ &&
     ${a#* } != "${b#* }" && $b == *g${other_commit:0:7}* ]] && ok=1
   hcheck "rebuilding Scottland from a branch pin replaces the installed plugin" "$ok" \
     "A: $a; B: $b; branch resolved to $other_commit"
+  # With Sunlight installed, the branch build replaces it with a companion built from the same
+  # source in one transaction (0.3's core files move into it), never by removing it: both Sunlight
+  # files belong to scottland-sunlight at the branch core's exact version, the core no longer
+  # lists them, the companion requires that core, the scheduler is the branch source's own and it
+  # runs through the installed hook path.
+  local hook=/usr/lib/scottland/autostart.d/07-solar-theme
+  local scheduler=/usr/lib/scottland/libexec/scottland-solar-theme
+  local hook_owner scheduler_owner core_lists sunlight_depends scheduler_sums source_head sum_installed sum_source
+  sb=$(sunlight_state)
+  hook_owner=$(guest "pacman -Qo $hook 2>&1 | sed -n 's/.* is owned by //p'")
+  scheduler_owner=$(guest "pacman -Qo $scheduler 2>&1 | sed -n 's/.* is owned by //p'")
+  core_lists=$(guest "pacman -Qlq scottland | grep -cxE '$hook|$scheduler' || true")
+  sunlight_depends=$(guest 'pacman -Qi scottland-sunlight 2>/dev/null | sed -n "s/^Depends On *: *//p"')
+  scheduler_sums=$(guest "sha256sum $scheduler | cut -d' ' -f1
+    git -C ~/.cache/gooarchy/build/scottland-source show HEAD:core/libexec/scottland-solar-theme | sha256sum | cut -d' ' -f1" | paste -sd' ')
+  source_head=$(guest 'git -C ~/.cache/gooarchy/build/scottland-source rev-parse HEAD')
+  read -r sum_installed sum_source <<<"$scheduler_sums"
+  ksb=$(sunlight_scheduler)
+  read -r owner owner_version noon midnight <<<"$ksb"
+  ok=0
+  [[ $status == 0 && -n $b && $other_commit =~ ^[[:xdigit:]]{40}$ && ${b%% *} == *.g${other_commit:0:7}.* &&
+    $sb == "${b%% *}|"* &&
+    $hook_owner == "scottland-sunlight ${b%% *}" && $scheduler_owner == "scottland-sunlight ${b%% *}" &&
+    $core_lists == 0 && " $sunlight_depends " == *" scottland=${b%% *} "* &&
+    $sum_installed =~ ^[[:xdigit:]]{64}$ && $sum_installed == "$sum_source" && $source_head == "$other_commit" &&
+    ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
+  hcheck "the branch build replaces Sunlight with a working companion from the same source" "$ok" \
+    "core: ${b%% *}; scottland-sunlight before: $sa, after: $sb; hook: $hook_owner; scheduler: $scheduler_owner; core lists Sunlight files: $core_lists; companion depends: $sunlight_depends; scheduler/source sha256: $scheduler_sums; source HEAD: $source_head; mode noon/midnight: ${noon:-} ${midnight:-}"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
   ok=0
   default_version=${c%% *}
-  [[ $status == 0 && $default_version =~ \.g[[:xdigit:]]{7}\.wf &&
+  [[ $status == 0 && -n $b && $default_version =~ \.g[[:xdigit:]]{7}\.wf &&
     ${c#* } != "${b#* }" ]] && ok=1
   hcheck "returning to the configured main pin replaces the branch build" "$ok" "now: $c"
+  c_validated=$(guest 'pacman -Qi scottland | sed -n "s/^Validated By *: *//p"')
+  sc=$(sunlight_state)
+  ok=0
+  [[ $status == 0 && -n $a && $c == "$a" && $c_validated == *Signature* ]] && ok=1
+  hcheck "the signed default pin comes back exactly as first installed" "$ok" \
+    "first: $a ($a_validated); now: $c ($c_validated)"
+  ksc=$(sunlight_scheduler)
+  ok=0
+  read -r owner owner_version noon midnight <<<"$ksc"
+  # Compare the version, not pacman's "Validated By" wording: a first install downloaded from the
+  # repository reads "SHA-256 Sum  Signature", a reinstall from the cache reads "Signature".
+  [[ -n $sa && -n $sc && ${sc%%|*} == "${sa%%|*}" && ( $sa == absent || ( $sc == *Signature* &&
+    ${owner:-} == scottland-sunlight && ${owner_version:-} == "${sa%%|*}" ) ) &&
+    ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
+  hcheck "Sunlight comes back as the signed repository copy first installed, and works" "$ok" \
+    "first: $sa; now: $sc; scheduler: $ksc"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-same.log" 2>&1 || status=$?
   d=$(plugin_state)
-  local reinstalled; reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log')
+  sd=$(sunlight_state)
+  # grep -c prints 0 and exits 1 when nothing matches; only a status above 1 is a read error.
+  local reinstalled read_status=0
+  reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log || { s=$?; [ "$s" -eq 1 ] || exit "$s"; }') ||
+    read_status=$?
+  # Back on the signed default, Scottland is the repository copy and --needed leaves it
+  # in place, so a rerun is judged by its exit and an unchanged plugin. The reinstall
+  # count is recorded for the log; an unreadable pacman.log still fails the check.
   ok=0
-  [[ $status == 0 && $reinstalled -gt 0 && $d == "$c" ]] && ok=1
-  hcheck "an identical rebuild is installed too (not skipped as already installed)" "$ok" \
-    "pacman.log 'reinstalled scottland': $reinstalled; now: $d"
+  if ((read_status)); then
+    reinstalled="unreadable (status $read_status)"
+  elif [[ $status == 0 && -n $d && $d == "$c" && -n $sd && $sd == "$sc" ]]; then
+    ok=1
+  fi
+  hcheck "rerunning on the signed default exits 0 and keeps the installed plugin" "$ok" \
+    "exit $status; pacman.log 'reinstalled scottland': $reinstalled; before: $c, $sc; now: $d, $sd"
   guest 'pacman -Qi scottland | grep -E "^(Version|Depends On)"' | tee "$out/scottland-package.txt" >&2
   hcheck "the scottland package depends on the exact Wayfire it was built for" \
     "$(grep -q 'wayfire=[0-9]' "$out/scottland-package.txt" && echo 1 || echo 0)"
@@ -1007,10 +1084,10 @@ cmd_no_toolchain() {
   head=$(guest 'git -C ~/gooarchy rev-parse HEAD')
   hcheck "the installed package is built from the checkout under test" "$([[ -n $head && $built == "$head" ]] && echo 1 || echo 0)" \
     "build-info: $built; checkout: $head"
-  local listing; listing=$(guest 'gooarchy' 2>&1) || true
+  local listing listing_status=0; listing=$(guest 'gooarchy' 2>&1) || listing_status=$?
   ok=0
-  grep -qx '  theme' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
-  hcheck "gooarchy runs without a Rust toolchain" "$ok" "$(head -c 300 <<<"$listing")"
+  [[ $listing_status == 0 ]] && grep -qx '  look' <<<"$listing" && [[ -z $(guest_toolchain) ]] && ok=1
+  hcheck "gooarchy runs without a Rust toolchain" "$ok" "exit $listing_status; $(head -c 300 <<<"$listing")"
 }
 
 cmd_reboot() {
@@ -1363,7 +1440,9 @@ case ${1:-all} in
     cmd_install_observation fresh-install || true
     cmd_install_rerun || true
     cmd_install_observation ordinary-rerun || true
-    cmd_rebuild_check
+    # Its checks are recorded as they run; an early exit is recorded too, and the later
+    # independent checks still run. summary keeps the overall exit nonzero on any failure.
+    cmd_rebuild_check || hcheck "the Scottland rebuild check ran to completion" 0 "exit $?"
     cmd_reboot
     cmd_check || true
     cmd_login_check || true

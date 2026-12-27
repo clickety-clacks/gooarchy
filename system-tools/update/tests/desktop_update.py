@@ -13,7 +13,8 @@ QUERY = "pacman -Q -- "
 ALL = QUERY + " ".join(TARGETS)
 WAYFIRE = QUERY + "wayfire"
 RESTORED = QUERY + "wayfire scottland"
-LOCAL = "pacman -Syu --nodeps --ignore scottland"
+LOCAL = "pacman -Syu --nodeps --ignore scottland --ignore scottland-sunlight"
+SUNLIGHT = QUERY + "scottland-sunlight"
 REPO = "pacman -Syu gooarchy/scottland"
 SOURCE = "gooarchy-source update"
 AUR = "gooarchy-software pkg aur __update"
@@ -45,10 +46,14 @@ class DesktopUpdate(unittest.TestCase):
     def write(self, path, row):
         (self.root / path).write_text(row + "\n")
 
-    def configure_local_desktop(self):
+    def configure_local_desktop(self, sunlight=False):
         self.plan.write_text("GOOARCHY_BUILD_LOCAL_SCOTTLAND=1\n")
         self.write("state/gooarchy/builds.tsv", "scottland\tfixture/repo\t-\t-\t-\ttag\tv2")
-        for name, version in (("wayfire", "1"), ("scottland", "2")):
+        packages = [("wayfire", "1"), ("scottland", "2")]
+        if sunlight:
+            packages.append(("scottland-sunlight", "2"))
+            self.write("installed/scottland-sunlight", "scottland-sunlight 2")
+        for name, version in packages:
             self.write(f"archives/{name}-{version}.pkg.tar.zst", f"{name} {version}")
         install = self.root / "checkout/install/packaging"
         install.mkdir(parents=True)
@@ -56,6 +61,10 @@ class DesktopUpdate(unittest.TestCase):
             'echo "rebuild $GOOARCHY_SCOTTLAND_REPO $GOOARCHY_SCOTTLAND_REF_KIND '
             '$GOOARCHY_SCOTTLAND_REF" >> "$HOME/calls"\n'
             'echo "scottland 5" > "$HOME/installed/scottland"\n'
+            # A local build replaces an installed Sunlight with the matching rebuilt companion.
+            '[ ! -s "$HOME/installed/scottland-sunlight" ] || '
+            'echo "scottland-sunlight 5" > "$HOME/installed/scottland-sunlight"\n'
+            '[ -z "${FAIL_AFTER_INSTALL:-}" ] || exit 1\n'
         )
 
     def update(self, answer="yes", code=0, **options):
@@ -77,7 +86,7 @@ class DesktopUpdate(unittest.TestCase):
     def test_unchanged_local_pair(self):
         self.configure_local_desktop()
         output = self.update()
-        self.assertEqual(self.stages, [ALL, SOURCE, LOCAL, WAYFIRE, AUR + " --local-scottland", ALL])
+        self.assertEqual(self.stages, [ALL, SUNLIGHT, SOURCE, LOCAL, WAYFIRE, AUR + " --local-scottland", ALL])
         self.assertIn("No Wayfire or Scottland version change", output)
         self.assertIn("Gooarchy update completed.", output)
 
@@ -131,7 +140,7 @@ class DesktopUpdate(unittest.TestCase):
         archives = [saved / "wayfire-1.pkg.tar.zst", saved / "scottland-2.pkg.tar.zst"]
         restore_call = "pacman -U --noconfirm -- " + " ".join(map(str, archives))
         verification = [] if "FAIL_RESTORE" in restore else [RESTORED]
-        self.assertEqual(self.stages, [ALL, SOURCE, LOCAL, restore_call, *verification])
+        self.assertEqual(self.stages, [ALL, SUNLIGHT, SOURCE, LOCAL, restore_call, *verification])
         self.assertEqual([path.read_text().strip() for path in archives], ["wayfire 1", "scottland 2"])
         self.assertEqual([(self.root / "installed" / target).read_text().strip()
                           for target in TARGETS[:2]], pair)
@@ -159,7 +168,7 @@ class DesktopUpdate(unittest.TestCase):
         self.write("transaction/wayfire", "wayfire 6")
         self.write("aur-package", "gooarchy 8")
         output = self.update(code=1, **failure)
-        expected = [ALL, SOURCE, LOCAL, WAYFIRE, "gooarchy-source edit update --path",
+        expected = [ALL, SUNLIGHT, SOURCE, LOCAL, WAYFIRE, "gooarchy-source edit update --path",
                     "rebuild fixture/repo tag v2", AUR + " --local-scottland"]
         if "PENDING" in failure:
             expected += [ALL, SOURCE]
@@ -171,6 +180,26 @@ class DesktopUpdate(unittest.TestCase):
         self.assertEqual(self.stages, expected)
         self.assertEqual((self.root / "installed/scottland").read_text(), "scottland 5\n")
         self.assertEqual((self.root / "installed/wayfire").read_text(), "wayfire 6\n")
+        self.assertNotIn("Gooarchy update completed.", output)
+
+    def test_failure_after_rebuilt_pair_installed_restores_wayfire_core_and_sunlight(self):
+        self.configure_local_desktop(sunlight=True)
+        self.write("transaction/wayfire", "wayfire 6")
+        output = self.update(code=1, FAIL_AFTER_INSTALL="1")
+        saved = self.root / "cache/gooarchy/update-recovery"
+        archives = [saved / f"{name}-{version}.pkg.tar.zst" for name, version in
+                    (("wayfire", "1"), ("scottland", "2"), ("scottland-sunlight", "2"))]
+        self.assertEqual(self.stages, [
+            ALL, SUNLIGHT, SOURCE, LOCAL, WAYFIRE, "gooarchy-source edit update --path",
+            "rebuild fixture/repo tag v2",
+            "pacman -U --noconfirm -- " + " ".join(map(str, archives)),
+            QUERY + "wayfire scottland scottland-sunlight",
+        ])
+        self.assertEqual([(self.root / "installed" / name).read_text().strip()
+                          for name in ("wayfire", "scottland", "scottland-sunlight")],
+                         ["wayfire 1", "scottland 2", "scottland-sunlight 2"])
+        self.assertIn("local Scottland rebuild failed", output)
+        self.assertIn("left on the working versions", output)
         self.assertNotIn("Gooarchy update completed.", output)
 
     def test_source_adoption_pending_after_aur_keeps_rebuilt_pair(self):

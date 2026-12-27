@@ -99,11 +99,15 @@ nvidia_list() {
   done
 }
 
+# pacman -Q falls back to an installed package that provides the name, so accept only the exact package.
 nvidia_pacman_version() {
   local output
   output=$(pacman -Q "$1" 2>/dev/null) || return 1
+  [[ ${output%% *} == "$1" ]] || return 1
   printf '%s\n' "${output#* }"
 }
+
+nvidia_package_installed() { nvidia_pacman_version "$1" >/dev/null; }
 
 nvidia_sync_version() {
   local output
@@ -165,6 +169,13 @@ nvidia_find_foreign_driver_packages() {
       foreign+=("$name $version")
     fi
   done < <(pacman -Q)
+
+  # A differently named package that provides a known name (such as an nvidia-utils variant) is foreign.
+  for name in nvidia-utils nvidia-open-dkms nvidia-open nvidia-open-lts; do
+    info=$(pacman -Q "$name" 2>/dev/null) || continue
+    nvidia_is_known_package "${info%% *}" && continue
+    [[ " ${foreign[*]} " == *" ${info%% *} "* ]] || foreign+=("$info")
+  done
 
   # Also catch a differently named package that advertises the NVIDIA module provider.
   # pacman -Qi lists all installed package metadata in one read; continuation lines are kept
@@ -228,7 +239,12 @@ nvidia_check_repo_versions() {
     if [[ $installed != "$available" ]]; then
       mismatches+=("$name $installed (repository $available)")
     fi
-    if [[ $name != nvidia-utils && -n $utils_version && $installed != "$utils_version" ]]; then
+    # nvidia-open-dkms is built with nvidia-utils and matches it exactly. Arch rebuilds the prebuilt
+    # modules for each kernel, so only their driver version must match nvidia-utils.
+    [[ $name != nvidia-utils && -n $utils_version ]] || continue
+    if [[ $name == nvidia-open-dkms && $installed != "$utils_version" ]] ||
+       [[ $name != nvidia-open-dkms &&
+          $(nvidia_module_version_from_package "$installed") != "$(nvidia_module_version_from_package "$utils_version")" ]]; then
       mismatches+=("$name $installed (driver version $utils_version)")
     fi
   done
@@ -290,31 +306,32 @@ nvidia_headers_target() {
   return 1
 }
 
-nvidia_read_assignment() {
-  local file=$1 key=$2 line lhs value= matches=0 appended=0
+# Read scalar settings once per discovery. Appended or repeated assignments
+# cannot be resolved without evaluating the preset.
+nvidia_read_assignments() {
+  local file=$1 line key value
+  local -n result=$2
   while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line == *\#* ]] && line=${line%%\#*}
+    line=${line%%\#*}
     [[ $line == *=* ]] || continue
-    lhs=${line%%=*}
-    lhs=${lhs#"${lhs%%[![:space:]]*}"}
-    lhs=${lhs%"${lhs##*[![:space:]]}"}
-    if [[ $lhs == "$key+" ]]; then
-      appended=1
+    key=${line%%=*}
+    key=${key#"${key%%[![:space:]]*}"}
+    key=${key%"${key##*[![:space:]]}"}
+    case ${key%+} in
+      *_config|*_options|*_image|*_uki) ;;
+      *) continue ;;
+    esac
+    if [[ $key == *+ || ${result[$key]+seen} ]]; then
+      result[${key%+}]=__GOOARCHY_UNRESOLVED_ASSIGNMENT__
       continue
     fi
-    [[ $lhs == "$key" ]] || continue
-    ((matches += 1))
     value=${line#*=}
     value=${value#"${value%%[![:space:]]*}"}
     value=${value%"${value##*[![:space:]]}"}
     value=${value#\"}; value=${value%\"}
     value=${value#\'}; value=${value%\'}
+    result[$key]=$value
   done <"$file"
-  if ((appended || matches > 1)); then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_ASSIGNMENT__
-  elif ((matches == 1)); then
-    printf '%s\n' "$value"
-  fi
   return 0
 }
 
@@ -390,14 +407,15 @@ nvidia_preset_images() {
   NV_IMAGE_CONFIGS=()
   NV_IMAGES_UNRESOLVED=0
   if ! nvidia_preset_entries "$file"; then NV_IMAGES_UNRESOLVED=1; return; fi
-  local -A seen_images=()
+  local -A seen_images=() assignments=()
+  nvidia_read_assignments "$file" assignments
   for entry in "${NV_PRESET_ENTRIES[@]}"; do
     entry_image_count=0
-    config=$(nvidia_preset_config "$file" "$entry")
+    nvidia_resolve_preset_config "$entry" assignments config
     [[ $config != __GOOARCHY_UNRESOLVED_CONFIG__ ]] || { NV_IMAGES_UNRESOLVED=1; continue; }
     for suffix in image uki; do
       key=${entry}_${suffix}
-      value=$(nvidia_read_assignment "$file" "$key")
+      value=${assignments[$key]-}
       if [[ $value == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
         NV_IMAGES_UNRESOLVED=1
         continue
@@ -425,32 +443,22 @@ nvidia_preset_images() {
 }
 
 nvidia_preset_config() {
-  local file=$1 entry=${2:-${1##*/}} name config opts option_scan option_config=
-  entry=${entry%.preset}
-  name=${entry}_config
-  config=$(nvidia_read_assignment "$file" "$name")
-  if [[ $config == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  [[ -n $config ]] || config=$(nvidia_read_assignment "$file" ALL_config)
-  if [[ $config == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  opts=$(nvidia_read_assignment "$file" "${entry}_options")
-  if [[ $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  [[ -n $opts ]] || opts=$(nvidia_read_assignment "$file" ALL_options)
-  if [[ $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
-    return 0
-  fi
-  if [[ $config == *'$'* || $config == *'`'* || $opts == *'$'* || $opts == *'`'* ||
+  local -A assignments=()
+  local resolved
+  nvidia_read_assignments "$1" assignments
+  nvidia_resolve_preset_config "${2:-${1##*/}}" assignments resolved
+  printf '%s\n' "$resolved"
+}
+
+nvidia_resolve_preset_config() {
+  local entry=${1%.preset} opts option_scan option_config=
+  local -n settings=$2 output=$3
+  output=${settings[${entry}_config]:-${settings[ALL_config]-}}
+  opts=${settings[${entry}_options]:-${settings[ALL_options]-}}
+  if [[ $output == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ || $opts == __GOOARCHY_UNRESOLVED_ASSIGNMENT__ ||
+        $output == *'$'* || $output == *'`'* || $opts == *'$'* || $opts == *'`'* ||
         ( $opts == *'('* && $opts != *')'* ) ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
+    output=__GOOARCHY_UNRESOLVED_CONFIG__
     return 0
   fi
   option_scan=${opts//[()]/ }
@@ -461,11 +469,10 @@ nvidia_preset_config() {
   elif [[ $option_scan =~ (^|[[:space:]])(-c|--config)[[:space:]]+([^[:space:]]+) ]]; then
     option_config=${BASH_REMATCH[3]}
   elif [[ $option_scan =~ (^|[[:space:]])(-c|--config)([[:space:]]|$) ]]; then
-    printf '%s\n' __GOOARCHY_UNRESOLVED_CONFIG__
+    output=__GOOARCHY_UNRESOLVED_CONFIG__
     return 0
   fi
-  [[ -z $option_config ]] || config=$option_config
-  printf '%s\n' "$config"
+  [[ -z $option_config ]] || output=$option_config
 }
 
 nvidia_config_module_text() {
@@ -1347,7 +1354,7 @@ nvidia_repair_stale_baseline() {
 
   nvidia_kernel_module_state "$kernel" "$expected" || true
   if [[ -n $NV_KERNEL_ERROR ]] || ((!NV_KERNEL_HAS_ALL)); then
-    if pacman -Q nvidia-open-dkms >/dev/null 2>&1 && nvidia_kernel_has_headers "$kernel"; then
+    if nvidia_package_installed nvidia-open-dkms && nvidia_kernel_has_headers "$kernel"; then
       if nvidia_test_failure "dkms:$kernel"; then
         build_status=99
       else
@@ -1847,7 +1854,7 @@ nvidia_install() {
     return 0
   fi
   nvidia_check_repo_versions || return 0
-  if ((${#NV_EXISTING_PACKAGES[@]})) && ! pacman -Q nvidia-utils >/dev/null 2>&1; then
+  if ((${#NV_EXISTING_PACKAGES[@]})) && ! nvidia_package_installed nvidia-utils; then
     nvidia_report "left the existing NVIDIA driver unchanged because $(nvidia_list "${NV_EXISTING_VERSIONS[@]}") is installed without its matching nvidia-utils package. Repair that package set from Arch's repositories, then rerun."
     return 0
   fi
@@ -1898,14 +1905,14 @@ nvidia_install() {
   done
 
   [[ -n $installed_utils ]] || driver_targets+=("extra/nvidia-utils=$utils_version")
-  if ! pacman -Q nvidia-open-dkms >/dev/null 2>&1; then
+  if ! nvidia_package_installed nvidia-open-dkms; then
     driver_targets+=("extra/nvidia-open-dkms=$dkms_package_version")
   fi
-  if nvidia_test_failure "pacman:force-transaction" && pacman -Q nvidia-open-dkms >/dev/null 2>&1; then
+  if nvidia_test_failure "pacman:force-transaction" && nvidia_package_installed nvidia-open-dkms; then
     driver_targets+=("extra/nvidia-open-dkms=$dkms_package_version")
   fi
   for package in nvidia-open nvidia-open-lts; do
-    if pacman -Q "$package" >/dev/null 2>&1; then
+    if nvidia_package_installed "$package"; then
       has_prebuilt=1
       replacement_packages+=("$package")
     fi
@@ -1926,7 +1933,7 @@ nvidia_install() {
       pacman_args+=(--confirm)
       prompt_input=$(printf 'y\n%.0s' {1..8})
       if ! nvidia_run_pacman_transaction "${pacman_args[@]}" "${all_targets[@]}" <<<"$prompt_input"; then
-        if pacman -Q nvidia-open >/dev/null 2>&1 || pacman -Q nvidia-open-lts >/dev/null 2>&1; then
+        if nvidia_package_installed nvidia-open || nvidia_package_installed nvidia-open-lts; then
           nvidia_fail "could not replace ${replacement_packages[*]} with nvidia-open-dkms before pacman committed the transaction; the prebuilt driver is still installed and no intended NVIDIA change was committed. Rerun after resolving the pacman refusal."
         fi
         nvidia_fail "the NVIDIA package transaction failed after pacman had begun changing packages. The installed state is left as pacman reported; inspect the install log and rerun before booting another kernel. To undo the prebuilt replacement, run sudo pacman -S ${replacement_packages[*]}."

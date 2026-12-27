@@ -21,6 +21,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import socket
@@ -141,6 +142,9 @@ IpcHandler {
   function pin(): void { host.pinActive() }
   function permission(mode: string): void { host.activeOverlay.setPermissionMode(mode) }
   function toggle(): void { host.toggle() }
+  function visibleOverlays(): int {
+    return host.conversations.filter(conversation => conversation.e2eWindows[0].visible).length
+  }
   function overlay(): string {
     return host.activeOverlay?.e2eWindows[0].visible ? "shown" : "hidden"
   }
@@ -625,8 +629,35 @@ createInterface({input: process.stdin}).on('line', line => {
 
     def launch(self, page="shell.qml"):
         self.page = self.app / page
-        self.process = self.start(["qs", "-p", self.page], "qs.log")
+        if page == "shell.qml":
+            # Install the desktop entry's command against this test's QML tree.
+            launcher = (SOURCE / "ask/gooarchy-ask").read_text()
+            prefix = "app=/usr/share/gooarchy/ask\n"
+            self.assertEqual(launcher.count(prefix), 1)
+            self.script("gooarchy-ask", launcher.replace(prefix, f"app={shlex.quote(str(self.app))}\n"))
+            self.addCleanup(self.stop_launcher)
+            self.invoke_launcher()
+        else:
+            self.process = self.start(["qs", "-p", self.page], "qs.log")
         self.until(lambda: self.ipc("texts", check=False), "the window")
+
+    def invoke_launcher(self):
+        with open(self.base / "qs.log", "ab") as log:
+            result = subprocess.run(["gooarchy-ask"], env=self.env, stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=WAIT)
+        self.assertEqual(result.returncode, 0, self.logs())
+
+    def launcher_instances(self):
+        output = subprocess.check_output(["qs", "-p", self.app, "list", "--json"],
+                                         env=self.env, timeout=WAIT)
+        # Quickshell 0.3 prints this message, not an empty JSON list, once no instance remains.
+        if b"No running instances" in output:
+            return []
+        return [instance["id"] for instance in json.loads(output)]
+
+    def stop_launcher(self):
+        # The production launcher daemonizes. Target only this private instance.
+        subprocess.run(["qs", "-p", self.app, "kill"], env=self.env, capture_output=True, timeout=WAIT)
 
     def ipc(self, *args, check=True, target="e2e"):
         result = subprocess.run(["qs", "-p", self.page, "ipc", "call", target, *args],
@@ -844,11 +875,18 @@ createInterface({input: process.stdin}).on('line', line => {
         self.send("before")
         self.see("heard before")
 
-        # A new window: the next session is refused when it starts.
-        self.ipc("toggle")
+        # Repeated desktop launches hide and reopen a single overlay in the same instance.
+        instances = self.launcher_instances()
+        self.assertEqual(len(instances), 1)
+        self.assertEqual(self.ipc("visibleOverlays"), "1")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("visibleOverlays") == "0", "the overlay to hide")
+        self.assertEqual(self.launcher_instances(), instances)
         self.mark("codex-signed-in", False)
         self.mark("login-expired")
-        self.ipc("toggle")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("visibleOverlays") == "1", "one visible overlay")
+        self.assertEqual(self.launcher_instances(), instances)
         self.send("hello")
         self.see("heard hello")
         self.assertEqual(self.terminals(), 1)
@@ -864,6 +902,19 @@ createInterface({input: process.stdin}).on('line', line => {
         self.assertEqual(self.shown("again"), 1)
         self.assertEqual(self.shown("heard hello"), 1)
         self.assertEqual(len([text for text in self.texts() if "does not remember" in text]), 1)
+
+        # Stopping the desktop instance releases it for a fresh launch.
+        self.stop_launcher()
+        self.until(lambda: not self.launcher_instances(), "the desktop instance to stop")
+        self.invoke_launcher()
+        self.until(lambda: self.ipc("texts", check=False), "the replacement window")
+        replacement = self.launcher_instances()
+        self.assertEqual(len(replacement), 1)
+        self.assertNotEqual(replacement, instances)
+        self.assertEqual(self.ipc("visibleOverlays"), "1")
+        self.send("after relaunch")
+        self.see("heard after relaunch")
+        self.assertEqual(self.terminals(), 2)
 
     def test_rejected_codex_key_opens_sign_in(self):
         self.settings_file(default={"harness": "codex"})
