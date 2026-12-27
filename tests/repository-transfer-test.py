@@ -211,9 +211,8 @@ class RepositoryTransferTests(unittest.TestCase):
         output = output_dir / archive.name
         original = archive.read_bytes()
 
-        with patch.object(protocol, "package_info", return_value=metadata["package"]), \
-             patch.object(protocol, "build_info", return_value=metadata["build"]), \
-             patch.object(protocol, "package_dependencies", return_value=metadata["depends"]):
+        with patch.object(protocol, "build_info", return_value=metadata["build"]), \
+             patch.object(protocol, "package_metadata", return_value=(metadata["package"], metadata["depends"])):
             verified = protocol.verify_cua_driver_input(archive, manifest_path, recipe_path)
             staged = protocol.stage_cua_driver_input(archive, output, manifest_path, recipe_path)
 
@@ -238,11 +237,11 @@ class RepositoryTransferTests(unittest.TestCase):
 
         manifest["depends"] = metadata["depends"]
         manifest_path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
-        with patch.object(protocol, "package_info", return_value={**metadata["package"], "name": "other"}):
+        with patch.object(protocol, "package_metadata", return_value=({**metadata["package"], "name": "other"}, metadata["depends"])):
             with self.assertRaisesRegex(ValueError, "PKGINFO does not match"):
                 protocol.verify_cua_driver_input(archive, manifest_path, recipe_path)
 
-        with patch.object(protocol, "package_info", return_value=metadata["package"]), \
+        with patch.object(protocol, "package_metadata", return_value=(metadata["package"], metadata["depends"])), \
              patch.object(protocol, "build_info", return_value={**metadata["build"], "pkgbuild_sha256": "1" * 64}):
             with self.assertRaisesRegex(ValueError, "BUILDINFO does not match"):
                 protocol.verify_cua_driver_input(archive, manifest_path, recipe_path)
@@ -282,7 +281,7 @@ class RepositoryTransferTests(unittest.TestCase):
 
         with patch.object(protocol, "package_info", side_effect=lambda path: package_metadata[path.name]), \
              patch.object(protocol, "build_info", return_value=cua_metadata["build"]), \
-             patch.object(protocol, "package_dependencies", return_value=cua_metadata["depends"]), \
+             patch.object(protocol, "package_metadata", return_value=(cua_metadata["package"], cua_metadata["depends"])), \
              patch.object(protocol, "cua_driver_input_manifest_path", return_value=input_manifest_path):
             stdout = io.StringIO()
             with redirect_stdout(stdout):
