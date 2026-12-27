@@ -180,7 +180,17 @@ pub fn run_update(
     let aur_argument = if let Some((source, archives)) = recovery {
         update_local_desktop(
             || {
-                pacman(headless, &["-Syu", "--nodeps", "--ignore", "scottland"])?;
+                pacman(
+                    headless,
+                    &[
+                        "-Syu",
+                        "--nodeps",
+                        "--ignore",
+                        "scottland",
+                        "--ignore",
+                        "scottland-sunlight",
+                    ],
+                )?;
                 let changed = wayfire_changed()?;
                 if changed {
                     rebuild_local_scottland(&source)?;
@@ -553,6 +563,7 @@ fn preserve_desktop_packages(before: &Versions) -> Result<Vec<PathBuf>, Failure>
     let saved = cache.join("update-recovery");
     directories.push(saved.clone());
     directories.push(cache.join("build/scottland/packaging/arch"));
+    directories.push(cache.join("build/scottland-recipe"));
     let mut archives = Vec::new();
     for (package, version) in [
         ("wayfire", &before.wayfire),
