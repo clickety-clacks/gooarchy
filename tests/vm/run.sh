@@ -12,9 +12,9 @@
 #   tests/vm/run.sh boot    fresh disk from the cloud image, boot, wait for a guest command channel
 #   tests/vm/run.sh install copy this checkout in; ./install.sh made to fail at one step first, then
 #                           run again (it must recover); with --autologin
-#   tests/vm/run.sh rebuild-check   rebuild Scottland at another commit with the same upstream
-#                           version and back, plus an identical rebuild; the installed plugin must
-#                           follow each time
+#   tests/vm/run.sh rebuild-check   rebuild Scottland from a branch pin, return to the signed
+#                           default and rerun it; the installed plugin and Sunlight must follow
+#                           each time, and the default must come back as the signed repository copy
 #   tests/vm/run.sh reboot  reboot the guest and wait for the new boot
 #   tests/vm/run.sh check   check the running session (guest-check.py); screenshots and logs
 #   tests/vm/run.sh login-check     password logins typed at the consoles (login-check.py)
@@ -911,6 +911,14 @@ plugin_state() {
            "$(sha256sum "$(pacman -Qlq scottland | grep "/libscottland.so$")" | cut -c1-16)"'
 }
 
+# Installed Sunlight as "version|validated by", or "absent"; empty when the guest can't be read.
+sunlight_state() {
+  guest 'if pacman -Q scottland-sunlight >/dev/null 2>&1; then
+           printf "%s|%s\n" "$(pacman -Q scottland-sunlight | cut -d" " -f2)" \
+             "$(pacman -Qi scottland-sunlight | sed -n "s/^Validated By *: *//p")"
+         else echo absent; fi'
+}
+
 cmd_rebuild_check() {
   # A branch rebuild (or one for another Wayfire) must still replace the installed plugin, and
   # the package version must say what was built.
@@ -918,8 +926,10 @@ cmd_rebuild_check() {
   local out; out=$(artifacts)
   local other=${GOOARCHY_VM_REBUILD_REF:-0.3}
   local other_kind=${GOOARCHY_VM_REBUILD_REF_KIND:-branch}
-  local a b c d other_commit default_version status=0
+  local a b c d other_commit default_version status=0 sa sb sc sd a_validated c_validated
   a=$(plugin_state)
+  sa=$(sunlight_state)
+  a_validated=$(guest 'pacman -Qi scottland | sed -n "s/^Validated By *: *//p"')
   guest "cd ~/gooarchy && GOOARCHY_SCOTTLAND_REF=$other GOOARCHY_SCOTTLAND_REF_KIND=$other_kind $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-b.log" 2>&1 || status=$?
   b=$(plugin_state)
   other_commit=$(guest "awk -F '\t' '\$1 == \"scottland\" { ref = \$3 } END { print ref }' ~/.local/state/gooarchy/builds.tsv")
@@ -929,6 +939,19 @@ cmd_rebuild_check() {
     ${a#* } != "${b#* }" && $b == *g${other_commit:0:7}* ]] && ok=1
   hcheck "rebuilding Scottland from a branch pin replaces the installed plugin" "$ok" \
     "A: $a; B: $b; branch resolved to $other_commit"
+  # Sunlight requires its exact core: a pin that builds it installs it at the core's version; a
+  # pin without one (0.3) removes the installed copy and says so.
+  sb=$(sunlight_state)
+  ok=0
+  if [[ -n $sa && -n $b && -n $sb ]]; then
+    if [[ $sb == absent ]]; then
+      [[ $sa == absent ]] || grep -q 'Removed scottland-sunlight' "$out/rebuild-b.log" && ok=1
+    elif [[ ${sb%%|*} == "${b%% *}" ]]; then
+      ok=1
+    fi
+  fi
+  hcheck "the branch build leaves Sunlight matched to its core or removed and reported" "$ok" \
+    "before: $sa; after: $sb; core: ${b%% *}"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
@@ -937,9 +960,20 @@ cmd_rebuild_check() {
   [[ $status == 0 && -n $b && $default_version =~ \.g[[:xdigit:]]{7}\.wf &&
     ${c#* } != "${b#* }" ]] && ok=1
   hcheck "returning to the configured main pin replaces the branch build" "$ok" "now: $c"
+  c_validated=$(guest 'pacman -Qi scottland | sed -n "s/^Validated By *: *//p"')
+  sc=$(sunlight_state)
+  ok=0
+  [[ $status == 0 && -n $a && $c == "$a" && $c_validated == *Signature* ]] && ok=1
+  hcheck "the signed default pin comes back exactly as first installed" "$ok" \
+    "first: $a ($a_validated); now: $c ($c_validated)"
+  ok=0
+  [[ -n $sa && $sc == "$sa" && ( $sa == absent || $sc == *Signature* ) ]] && ok=1
+  hcheck "Sunlight comes back as the signed repository copy first installed" "$ok" \
+    "first: $sa; now: $sc"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-same.log" 2>&1 || status=$?
   d=$(plugin_state)
+  sd=$(sunlight_state)
   # grep -c prints 0 and exits 1 when nothing matches; only a status above 1 is a read error.
   local reinstalled read_status=0
   reinstalled=$(guest 'grep -c "reinstalled scottland" /var/log/pacman.log || { s=$?; [ "$s" -eq 1 ] || exit "$s"; }') ||
@@ -950,11 +984,11 @@ cmd_rebuild_check() {
   ok=0
   if ((read_status)); then
     reinstalled="unreadable (status $read_status)"
-  elif [[ $status == 0 && -n $d && $d == "$c" ]]; then
+  elif [[ $status == 0 && -n $d && $d == "$c" && -n $sd && $sd == "$sc" ]]; then
     ok=1
   fi
   hcheck "rerunning on the signed default exits 0 and keeps the installed plugin" "$ok" \
-    "exit $status; pacman.log 'reinstalled scottland': $reinstalled; before: $c; now: $d"
+    "exit $status; pacman.log 'reinstalled scottland': $reinstalled; before: $c, $sc; now: $d, $sd"
   guest 'pacman -Qi scottland | grep -E "^(Version|Depends On)"' | tee "$out/scottland-package.txt" >&2
   hcheck "the scottland package depends on the exact Wayfire it was built for" \
     "$(grep -q 'wayfire=[0-9]' "$out/scottland-package.txt" && echo 1 || echo 0)"
