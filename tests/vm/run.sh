@@ -951,25 +951,34 @@ cmd_rebuild_check() {
     ${a#* } != "${b#* }" && $b == *g${other_commit:0:7}* ]] && ok=1
   hcheck "rebuilding Scottland from a branch pin replaces the installed plugin" "$ok" \
     "A: $a; B: $b; branch resolved to $other_commit"
-  # The branch build's payload carries Sunlight (0.3's core installs the scheduler itself; later
-  # pins build a matching scottland-sunlight), so the scheduler must come from that build and work.
-  # A signed Sunlight left installed for the old core would be a broken pair.
+  # With Sunlight installed, the branch build replaces it with a companion built from the same
+  # source in one transaction (0.3's core files move into it), never by removing it: both Sunlight
+  # files belong to scottland-sunlight at the branch core's exact version, the core no longer
+  # lists them, the companion requires that core, the scheduler is the branch source's own and it
+  # runs through the installed hook path.
+  local hook=/usr/lib/scottland/autostart.d/07-solar-theme
+  local scheduler=/usr/lib/scottland/libexec/scottland-solar-theme
+  local hook_owner scheduler_owner core_lists sunlight_depends scheduler_sums source_head sum_installed sum_source
   sb=$(sunlight_state)
+  hook_owner=$(guest "pacman -Qo $hook 2>&1 | sed -n 's/.* is owned by //p'")
+  scheduler_owner=$(guest "pacman -Qo $scheduler 2>&1 | sed -n 's/.* is owned by //p'")
+  core_lists=$(guest "pacman -Qlq scottland | grep -cxE '$hook|$scheduler' || true")
+  sunlight_depends=$(guest 'pacman -Qi scottland-sunlight 2>/dev/null | sed -n "s/^Depends On *: *//p"')
+  scheduler_sums=$(guest "sha256sum $scheduler | cut -d' ' -f1
+    git -C ~/.cache/gooarchy/build/scottland-source show HEAD:core/libexec/scottland-solar-theme | sha256sum | cut -d' ' -f1" | paste -sd' ')
+  source_head=$(guest 'git -C ~/.cache/gooarchy/build/scottland-source rev-parse HEAD')
+  read -r sum_installed sum_source <<<"$scheduler_sums"
   ksb=$(sunlight_scheduler)
-  ok=0
   read -r owner owner_version noon midnight <<<"$ksb"
-  # An installed Sunlight is kept, not removed: it must still be installed afterwards, matched to
-  # the branch core and owning the scheduler, and the scheduler must be the branch source's bytes.
-  local installed_sha source_sha
-  installed_sha=$(guest 'sha256sum /usr/lib/scottland/libexec/scottland-solar-theme | cut -d" " -f1')
-  source_sha=$(guest 'git -C ~/.cache/gooarchy/build/scottland-source show HEAD:core/libexec/scottland-solar-theme | sha256sum | cut -d" " -f1')
-  [[ $status == 0 && -n $b && -n $sa && -n $sb && ( $sb == absent || ${sb%%|*} == "${b%% *}" ) &&
-    ( $sa == absent || ( $sb != absent && ${owner:-} == scottland-sunlight ) ) &&
-    ${owner:-} == scottland* && ${owner_version:-} == "${b%% *}" &&
-    -n $installed_sha && $installed_sha == "$source_sha" &&
+  ok=0
+  [[ $status == 0 && -n $b && $other_commit =~ ^[[:xdigit:]]{40}$ && ${b%% *} == *.g${other_commit:0:7}.* &&
+    $sb == "${b%% *}|"* &&
+    $hook_owner == "scottland-sunlight ${b%% *}" && $scheduler_owner == "scottland-sunlight ${b%% *}" &&
+    $core_lists == 0 && " $sunlight_depends " == *" scottland=${b%% *} "* &&
+    $sum_installed =~ ^[[:xdigit:]]{64}$ && $sum_installed == "$sum_source" && $source_head == "$other_commit" &&
     ${noon:-} == light && ${midnight:-} == dark ]] && ok=1
-  hcheck "the branch build installs its own working Sunlight scheduler" "$ok" \
-    "scheduler: $ksb; scottland-sunlight before: $sa, after: $sb; core: ${b%% *}; scheduler sha256 installed ${installed_sha:0:16}, branch source ${source_sha:0:16}"
+  hcheck "the branch build replaces Sunlight with a working companion from the same source" "$ok" \
+    "core: ${b%% *}; scottland-sunlight before: $sa, after: $sb; hook: $hook_owner; scheduler: $scheduler_owner; core lists Sunlight files: $core_lists; companion depends: $sunlight_depends; scheduler/source sha256: $scheduler_sums; source HEAD: $source_head; mode noon/midnight: ${noon:-} ${midnight:-}"
   status=0
   guest "cd ~/gooarchy && $(guest_proxy_env) ./install.sh --yes" >"$out/rebuild-a.log" 2>&1 || status=$?
   c=$(plugin_state)
