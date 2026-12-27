@@ -267,9 +267,12 @@ repo_filename=$(repository_gooarchy_bootstrap_filename)
 if ! download_repository_gooarchy_bootstrap; then
   fail_repository "the gooarchy package could not be downloaded from $repository_url; no package was installed or built."
 fi
-pacman_cache=$(pacman-conf CacheDir | sed -n '1p')
-repo_archive=${pacman_cache%/}/$repo_filename
-[[ -s $repo_archive ]] || fail_repository "pacman did not cache the repository's gooarchy package from $repository_url."
+# pacman uses the first configured cache directory that holds the archive.
+repo_archive=
+while IFS= read -r pacman_cache; do
+  [[ -s ${pacman_cache%/}/$repo_filename ]] && { repo_archive=${pacman_cache%/}/$repo_filename; break; }
+done < <(pacman-conf CacheDir)
+[[ -n $repo_archive ]] || fail_repository "pacman did not cache the repository's gooarchy package from $repository_url."
 repo_source_commit=$(sudo bsdtar -xOf "$repo_archive" usr/share/gooarchy/build-info |
   sed -nE 's/^source ([[:xdigit:]]{40})$/\1/p' | sed -n '1p')
 [[ $repo_source_commit =~ ^[[:xdigit:]]{40}$ ]] ||

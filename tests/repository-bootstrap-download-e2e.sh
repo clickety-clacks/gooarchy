@@ -201,6 +201,27 @@ check_missing_archive() {
 check_missing_archive e2e-payload-lib extra
 check_missing_archive gooarchy gooarchy
 
+# Journey 5: with two cache directories, a valid gooarchy archive already in the second is the one
+# pacman uses, so build-info is read there; the rest of the closure is written to the first.
+new_scenario second-cache strata-bin gooarchy-flavorings e2e-payload
+publish
+mkdir -p "$dir/cache-first"
+sed -i "s|^CacheDir = .*|CacheDir = $dir/cache-first\\n&|" /etc/pacman.conf
+cp "$dir/gooarchy/gooarchy-1-1-any.pkg.tar" "$dir/cache/"
+run_step
+[[ $status == 0 ]] || fail "repository step exited $status"
+[[ ! -e $dir/cache-first/gooarchy-1-1-any.pkg.tar ]] || fail 'pacman downloaded gooarchy again despite the cached archive'
+cached_first() { [[ -s $dir/cache-first/$1 ]]; }
+for archive in gooarchy-flavorings-1-1-any.pkg.tar e2e-payload-1-1-any.pkg.tar e2e-payload-lib-1-1-any.pkg.tar; do
+  cached_first "$archive" || fail "pacman did not write $archive to the first cache directory"
+done
+grep -Fq "bsdtar -xOf $dir/cache/gooarchy-1-1-any.pkg.tar usr/share/gooarchy/build-info" "$dir/sudo.log" ||
+  fail 'build-info was not read from the archive pacman used in the second cache directory'
+grep -Fxq "GOOARCHY_REPOSITORY_SOURCE_COMMIT=$source_commit" "$dir/state/repository-plan.sh" ||
+  fail 'the repository plan did not record the build-info source commit'
+check_untouched
+echo "PASS [$scenario]: read source $source_commit from gooarchy in the second cache directory, with its dependencies written to the first"
+
 # Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
 new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
 publish
