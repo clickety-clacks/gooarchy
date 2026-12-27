@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build the front command and its software subsystem from this checkout.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+cd "$root/system-tools"
+target=${CARGO_TARGET_DIR:-$scratch/build}
+cargo build --locked --target-dir "$target" -p gooarchy -p gooarchy-software
+export XDG_DATA_HOME="$scratch/data"
+gooarchy="$target/debug/gooarchy"
+"$gooarchy" software webapp install "Journey Example" https://example.org
+launcher="$XDG_DATA_HOME/applications/gooarchy-webapp-journey-example.desktop"
+test -x "$launcher"
+grep -Fx 'Name=Journey Example' "$launcher"
+grep -Fx 'X-Gooarchy-WebApp-URL=https://example.org' "$launcher"
+
+"$gooarchy" software webapp remove "Journey Example"
+test ! -e "$launcher"
+echo 'PASS: installed and removed a launcher through the Gooarchy CLI'
