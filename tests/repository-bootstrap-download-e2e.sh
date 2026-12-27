@@ -207,7 +207,8 @@ new_scenario second-cache strata-bin gooarchy-flavorings e2e-payload
 publish
 mkdir -p "$dir/cache-first"
 sed -i "s|^CacheDir = .*|CacheDir = $dir/cache-first\\n&|" /etc/pacman.conf
-cp "$dir/gooarchy/gooarchy-1-1-any.pkg.tar" "$dir/cache/"
+# pacman reuses a cached package only when its signature is cached beside it.
+cp "$dir/gooarchy/gooarchy-1-1-any.pkg.tar" "$dir/gooarchy/gooarchy-1-1-any.pkg.tar.sig" "$dir/cache/"
 run_step
 [[ $status == 0 ]] || fail "repository step exited $status"
 [[ ! -e $dir/cache-first/gooarchy-1-1-any.pkg.tar ]] || fail 'pacman downloaded gooarchy again despite the cached archive'
