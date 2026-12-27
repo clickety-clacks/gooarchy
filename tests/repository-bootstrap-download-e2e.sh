@@ -223,17 +223,22 @@ grep -Fxq "GOOARCHY_REPOSITORY_SOURCE_COMMIT=$source_commit" "$dir/state/reposit
 check_untouched
 echo "PASS [$scenario]: read source $source_commit from gooarchy in the second cache directory, with its dependencies written to the first"
 
-# Journey 6: a later package step downloads repository targets with its own --cachedir, as
-# gooarchy.sh does after the bootstrap. pacman searches that directory ahead of its configured
-# cache, so archives the bootstrap already cached are validated in place, not copied; the step must
-# still select those archives. By then Strata is installed; this fixture's gooarchy omits it.
+# Journey 6: later package steps download repository targets with their own --cachedir and install
+# the selected archives, as gooarchy.sh and base.sh do after the bootstrap. pacman searches that
+# directory ahead of its configured cache, so signed archives already cached there are validated in
+# place, not copied; the step must still select and install them as signed repository copies, and
+# leave the configured cache as it was. By then Strata is installed; this fixture's gooarchy omits it.
 new_scenario later-step gooarchy-flavorings e2e-payload
+# Scottland Sunlight ships with Scottland and is restored with it.
+make_package "$dir/gooarchy" scottland-sunlight 9.9.9-1 0 scottland=9.9.9-1
+gpg --batch --yes --detach-sign --no-armor "$dir/gooarchy/scottland-sunlight-9.9.9-1-any.pkg.tar"
 publish
 run_step
 [[ $status == 0 ]] || fail "repository step exited $status"
-# later_step_download PACMAN_U_ARGS TARGETS... runs a later step's repository download with its
-# own temporary cache, then, when PACMAN_U_ARGS is set, installs the selected archives with it.
-later_step_download() {
+
+# later_step_install PACMAN_U_ARGS TARGETS... downloads TARGETS with a temporary --cachedir and
+# installs the selected archives in one pacman -U transaction.
+later_step_install() {
   local install_args=$1 step_cache
   shift
   step_cache=$(mktemp -d)
@@ -244,39 +249,68 @@ later_step_download() {
     bash -eE -o pipefail -c 'source "$1/helpers/repository.sh"
       download_repository_packages "$2" "${@:4}"
       printf "selected %s\n" "${REPOSITORY_PACKAGE_ARCHIVES[@]}"
-      [[ -z $3 ]] || sudo pacman -U $3 --noconfirm "${REPOSITORY_PACKAGE_ARCHIVES[@]}"' \
-      bash "$GOOARCHY_INSTALL" "$step_cache" "$install_args" "$@"
+      sudo pacman -U $3 --noconfirm "${REPOSITORY_PACKAGE_ARCHIVES[@]}"
+      for target in "${@:4}"; do
+        package=${target#gooarchy/}
+        package_is_repository_copy "${package%%=*}" || { echo "${package%%=*} is not a signed repository copy" >&2; exit 1; }
+      done' bash "$GOOARCHY_INSTALL" "$step_cache" "$install_args" "$@"
   ) </dev/null >"$dir/run.log" 2>&1 || status=$?
   rm -rf -- "$step_cache"
 }
 check_selected() {
   local archive selected
   for archive; do
-    selected=$(sed -n "s|^selected \(.*/$archive\)\$|\1|p" "$dir/run.log") || true
+    selected=$(sed -n "s|^selected \(.*/$archive\)\$|\1|p" "$dir/run.log")
     [[ -n $selected ]] || fail "the later step did not select $archive"
     cmp -s "$selected" "$dir/gooarchy/$archive" || fail "the later step selected a different $archive"
   done
 }
-later_step_download '' gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
-[[ $status == 0 ]] || fail "the later step's repository download exited $status"
-check_selected gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar
-check_untouched
-echo "PASS [$scenario]: a later step's own --cachedir download selected the archives the bootstrap had cached"
+check_signed() {
+  local package=$1 version=$2
+  [[ $(pacman -Q "$package") == "$package $version" ]] || fail "$package $version is not installed"
+  pacman -Qi "$package" | grep -Eq '^Validated By +: .*Signature' || fail "$package was not validated by signature"
+}
+cache_snapshot() { (cd "$dir/cache" && sha256sum -- *) ; }
 
-# Journey 6b: returning Scottland to its signed repository copy, as base.sh does, while that signed
-# archive and its signature are still in pacman's cache from an earlier install. The download needs
-# nothing new, and the step reinstalls the cached archive.
-pacman -S --noconfirm gooarchy/scottland >"$dir/reuse.log" 2>&1 || fail 'scottland could not be installed from the repository'
-cached scottland-9.9.9-1-any.pkg.tar && cached scottland-9.9.9-1-any.pkg.tar.sig ||
-  fail "pacman's cache does not hold the signed scottland pair"
-later_step_download --asdeps gooarchy/scottland=9.9.9-1
-[[ $status == 0 ]] || fail "the Scottland reinstall from the cached signed archive exited $status"
-check_selected scottland-9.9.9-1-any.pkg.tar
-grep -q 'reinstalling scottland' "$dir/run.log" || fail 'pacman did not reinstall scottland from the selected archive'
-[[ $(pacman -Q scottland) == 'scottland 9.9.9-1' ]] || fail 'scottland 9.9.9-1 is not installed after the reinstall'
-pacman -Rns --noconfirm scottland >>"$dir/reuse.log" 2>&1 || fail 'scottland could not be removed after the journey'
+# (a) gooarchy.sh replaces local gooarchy and gooarchy-flavorings builds with the signed archives
+# the bootstrap cached.
+make_package "$dir/local" gooarchy 0.9-1 0
+make_package "$dir/local" gooarchy-flavorings 0.9-1 0
+pacman -U --noconfirm "$dir/local/gooarchy-0.9-1-any.pkg.tar" "$dir/local/gooarchy-flavorings-0.9-1-any.pkg.tar" \
+  >"$dir/reuse.log" 2>&1 || fail 'the local gooarchy builds could not be installed'
+cache_before_step=$(cache_snapshot)
+later_step_install '' gooarchy/gooarchy=1-1 gooarchy/gooarchy-flavorings=1-1
+[[ $status == 0 ]] || fail "the gooarchy replacement from the cached signed archives exited $status"
+check_selected gooarchy-1-1-any.pkg.tar gooarchy-flavorings-1-1-any.pkg.tar
+check_signed gooarchy 1-1
+check_signed gooarchy-flavorings 1-1
+[[ $(cache_snapshot) == "$cache_before_step" ]] || fail "the gooarchy replacement changed pacman's cache"
+pacman -Rns --noconfirm gooarchy gooarchy-flavorings >>"$dir/reuse.log" 2>&1 || fail 'gooarchy could not be removed after the replacement'
 check_untouched
-echo "PASS [$scenario]: reinstalled scottland from its signed archive already in pacman's cache"
+echo "PASS [$scenario]: replaced local gooarchy and gooarchy-flavorings with the signed archives the bootstrap had cached"
+
+# (b) base.sh returns Scottland and Scottland Sunlight to their signed repository copies from local
+# builds, in one transaction, while the signed pair is still cached from an earlier install.
+pacman -S --noconfirm gooarchy/scottland gooarchy/scottland-sunlight >>"$dir/reuse.log" 2>&1 ||
+  fail 'the signed scottland pair could not be installed from the repository'
+for archive in scottland-9.9.9-1-any.pkg.tar scottland-sunlight-9.9.9-1-any.pkg.tar; do
+  cached "$archive" && cached "$archive.sig" || fail "pacman's cache does not hold the signed $archive"
+done
+make_package "$dir/local" scottland 9.10.0-1 0 wayfire=0.11.0
+make_package "$dir/local" scottland-sunlight 9.10.0-1 0 scottland=9.10.0-1
+pacman -U --noconfirm "$dir/local/scottland-9.10.0-1-any.pkg.tar" "$dir/local/scottland-sunlight-9.10.0-1-any.pkg.tar" \
+  >>"$dir/reuse.log" 2>&1 || fail 'the local scottland builds could not be installed'
+cache_before_step=$(cache_snapshot)
+later_step_install --asdeps gooarchy/scottland=9.9.9-1 gooarchy/scottland-sunlight=9.9.9-1
+[[ $status == 0 ]] || fail "the Scottland return from the cached signed pair exited $status"
+check_selected scottland-9.9.9-1-any.pkg.tar scottland-sunlight-9.9.9-1-any.pkg.tar
+check_signed scottland 9.9.9-1
+check_signed scottland-sunlight 9.9.9-1
+# (c) The configured cache keeps every archive it held, the unrelated one and the signed ones alike.
+[[ $(cache_snapshot) == "$cache_before_step" ]] || fail "the Scottland return changed pacman's cache"
+pacman -Rns --noconfirm scottland-sunlight scottland >>"$dir/reuse.log" 2>&1 || fail 'scottland could not be removed after the return'
+check_untouched
+echo "PASS [$scenario]: returned local scottland and scottland-sunlight to the signed pair already in pacman's cache, leaving the cache as it was"
 
 # Journey 4: a repository that cannot satisfy gooarchy's dependencies stops at package resolution.
 new_scenario missing-dependency strata-bin gooarchy-flavorings e2e-missing
