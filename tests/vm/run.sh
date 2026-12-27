@@ -924,7 +924,8 @@ cmd_rebuild_check() {
   b=$(plugin_state)
   other_commit=$(guest "awk -F '\t' '\$1 == \"scottland\" { ref = \$3 } END { print ref }' ~/.local/state/gooarchy/builds.tsv")
   local ok=0
-  [[ $status == 0 && $other_commit =~ ^[[:xdigit:]]{40}$ &&
+  # cmd_rebuild_check runs with set -e suspended (see all), so an unread state must fail here.
+  [[ $status == 0 && -n $a && -n $b && $other_commit =~ ^[[:xdigit:]]{40}$ &&
     ${a#* } != "${b#* }" && $b == *g${other_commit:0:7}* ]] && ok=1
   hcheck "rebuilding Scottland from a branch pin replaces the installed plugin" "$ok" \
     "A: $a; B: $b; branch resolved to $other_commit"
@@ -933,7 +934,7 @@ cmd_rebuild_check() {
   c=$(plugin_state)
   ok=0
   default_version=${c%% *}
-  [[ $status == 0 && $default_version =~ \.g[[:xdigit:]]{7}\.wf &&
+  [[ $status == 0 && -n $b && $default_version =~ \.g[[:xdigit:]]{7}\.wf &&
     ${c#* } != "${b#* }" ]] && ok=1
   hcheck "returning to the configured main pin replaces the branch build" "$ok" "now: $c"
   status=0
@@ -946,7 +947,7 @@ cmd_rebuild_check() {
   ok=0
   if ((read_status)); then
     reinstalled="unreadable (status $read_status)"
-  elif [[ $status == 0 && $reinstalled -gt 0 && $d == "$c" ]]; then
+  elif [[ $status == 0 && $reinstalled -gt 0 && -n $d && $d == "$c" ]]; then
     ok=1
   fi
   hcheck "an identical rebuild is installed too (not skipped as already installed)" "$ok" \
