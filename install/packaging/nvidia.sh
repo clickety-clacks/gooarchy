@@ -239,8 +239,11 @@ nvidia_check_repo_versions() {
     if [[ $installed != "$available" ]]; then
       mismatches+=("$name $installed (repository $available)")
     fi
-    # Arch rebuilds prebuilt modules for each kernel, so their pkgrel need not match nvidia-utils.
-    if [[ $name != nvidia-utils && -n $utils_version &&
+    # nvidia-open-dkms is built with nvidia-utils and matches it exactly. Arch rebuilds the prebuilt
+    # modules for each kernel, so only their driver version must match nvidia-utils.
+    [[ $name != nvidia-utils && -n $utils_version ]] || continue
+    if [[ $name == nvidia-open-dkms && $installed != "$utils_version" ]] ||
+       [[ $name != nvidia-open-dkms &&
           $(nvidia_module_version_from_package "$installed") != "$(nvidia_module_version_from_package "$utils_version")" ]]; then
       mismatches+=("$name $installed (driver version $utils_version)")
     fi

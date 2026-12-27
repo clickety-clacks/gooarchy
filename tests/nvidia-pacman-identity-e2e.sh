@@ -139,7 +139,7 @@ check_mismatch "nvidia-open $version-1 (repository $version-8)."
 
 new_scenario outdated-dkms-pair "nvidia-utils=$version-1 nvidia-open-dkms=$version-1" \
   "nvidia-utils=$version-2 nvidia-open-dkms=$version-2 nvidia-open=$version-2"
-check_mismatch "nvidia-utils $version-1 (repository $version-2), nvidia-open-dkms $version-1 (repository $version-2)."
+check_mismatch "nvidia-utils $version-1 (repository $version-2), nvidia-open-dkms $version-1 (repository $version-2), nvidia-open-dkms $version-1 (driver version $version-2)."
 
 # A prebuilt package that matches its own repository but carries a different driver than nvidia-utils.
 new_scenario prebuilt-other-driver "nvidia-utils=$version-1 nvidia-open=$other_version-8" \
