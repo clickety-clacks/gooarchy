@@ -92,15 +92,17 @@ export SCOTTLAND_HEADLESS_ISOLATION=1 SCOTTLAND_TEST_OUTPUTS=1
 for trial in 1 2 3; do
   stage=session-setup
   run=$(mktemp -d -- "$source_dir/build/perf.XXXXXXXX")
-  mkdir -m 700 -- "$run/home" "$run/xdg"
+  mkdir -m 700 -- "$run/home" "$run/xdg" "$run/bin"
   cp -- "$adapter/scottland-observe.py" "$run/observe"
   cp -- "$logs/frames.so" "$run/frames.so"
-  chmod +x -- "$run/observe"
+  # headless.sh finds this stand-in before the system's Wayfire.
+  printf '#!/bin/bash\nexec %q wayfire "$@"\n' "$run/observe" >"$run/bin/wayfire"
+  chmod +x -- "$run/observe" "$run/bin/wayfire"
   export HOME=$run/home XDG_RUNTIME_DIR=$run/xdg
   export SCOTTLAND_TEST_SCRATCH=$run SCOTTLAND_HEADLESS_DIR=$run/session
   read -r SCOTTLAND_HEADLESS_OWNER </proc/sys/kernel/random/uuid
   export SCOTTLAND_HEADLESS_OWNER SCOTTLAND_HEADLESS_OWNER_DIR=$run
-  export SCOTTLAND_TEST_WRAP=$run/observe SCOTTLAND_TEST_PRELOAD=$run/frames.so
+  export SCOTTLAND_TEST_PATH=$run/bin SCOTTLAND_TEST_PRELOAD=$run/frames.so
 
   stage=cold-readiness
   session_active=1

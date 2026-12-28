@@ -17,7 +17,7 @@ HEIGHT = 1000
 
 
 def wayfire():
-    # headless.sh clears the invoking desktop's environment before calling this wrapper.
+    # headless.sh clears the invoking desktop's environment before calling this stand-in.
     env = {
         **os.environ,
         "WLR_RENDERER": "pixman",
@@ -25,7 +25,7 @@ def wayfire():
     }
     stamp = Path(env["SCOTTLAND_TEST_STATE"]) / "wayfire-exec-ns"
     stamp.write_text(str(time.monotonic_ns()), encoding="utf-8")
-    os.execvpe("wayfire", sys.argv[1:], env)
+    os.execve("/usr/bin/wayfire", sys.argv[1:], env)
 
 
 def receive(peer, size):
