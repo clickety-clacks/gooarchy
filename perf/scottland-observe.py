@@ -306,13 +306,14 @@ def gather(desktop, observations, pid, ids):
         return True
 
     start = time.monotonic_ns()
-    desktop.key("SPACE", True)
-    desktop.key("SPACE", False)
+    desktop.key("BACKSLASH", True)
+    desktop.key("BACKSLASH", False)
     first, last, confirmed, after = settle(desktop, ids, before, complete, "Gather layout")
     observations.record(journey, "gather_settled", input_monotonic_ns=start,
                         solver_observed_monotonic_ns=solver_done, first_change_monotonic_ns=first,
                         last_change_monotonic_ns=last, stable_confirmed_monotonic_ns=confirmed,
                         before=before, after=after)
+    # Metric names keep Gather's earlier key so reports stay comparable with older baselines.
     observations.elapsed(journey, "space_down_to_solver_completed", start, solver_done)
     observations.elapsed(journey, "space_down_to_layout_settled", start, last)
     observations.pacing(journey, start, confirmed)
