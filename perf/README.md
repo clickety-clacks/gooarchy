@@ -13,7 +13,7 @@ Use the numeric run ID from an earlier performance run in the same repository fo
 The Scottland suite starts three isolated Wayfire sessions with Pixman and
 Cairo-rendered GTK clients. It measures time to Scottland IPC and the first
 output buffer commit, Alt to active window-mode hints, hint hold to settled
-pair scaling, and Space to Gather solver and layout completion. It records
+pair scaling, and Backslash to Gather solver and layout completion. It records
 compositor RSS and high-water RSS plus the intervals between successful
 output buffer commits during scaling and Gather.
 

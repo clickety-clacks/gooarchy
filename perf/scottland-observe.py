@@ -17,7 +17,7 @@ HEIGHT = 1000
 
 
 def wayfire():
-    # headless.sh clears the invoking desktop's environment before calling this wrapper.
+    # headless.sh clears the invoking desktop's environment before calling this stand-in.
     env = {
         **os.environ,
         "WLR_RENDERER": "pixman",
@@ -25,7 +25,7 @@ def wayfire():
     }
     stamp = Path(env["SCOTTLAND_TEST_STATE"]) / "wayfire-exec-ns"
     stamp.write_text(str(time.monotonic_ns()), encoding="utf-8")
-    os.execvpe("wayfire", sys.argv[1:], env)
+    os.execve("/usr/bin/wayfire", sys.argv[1:], env)
 
 
 def receive(peer, size):
@@ -306,13 +306,14 @@ def gather(desktop, observations, pid, ids):
         return True
 
     start = time.monotonic_ns()
-    desktop.key("SPACE", True)
-    desktop.key("SPACE", False)
+    desktop.key("BACKSLASH", True)
+    desktop.key("BACKSLASH", False)
     first, last, confirmed, after = settle(desktop, ids, before, complete, "Gather layout")
     observations.record(journey, "gather_settled", input_monotonic_ns=start,
                         solver_observed_monotonic_ns=solver_done, first_change_monotonic_ns=first,
                         last_change_monotonic_ns=last, stable_confirmed_monotonic_ns=confirmed,
                         before=before, after=after)
+    # Metric names keep Gather's earlier key so reports stay comparable with older baselines.
     observations.elapsed(journey, "space_down_to_solver_completed", start, solver_done)
     observations.elapsed(journey, "space_down_to_layout_settled", start, last)
     observations.pacing(journey, start, confirmed)
