@@ -165,6 +165,7 @@ if ((scottland_override == 0)); then
     v0.4.18-rc6) build_commit=e86745f build_release=9 ;;
     v0.4.18-rc7) build_commit=35ee26c build_release=9 ;;
     v0.4.18-rc8) build_commit=b025160 build_release=9 ;;
+    v0.4.18-rc9) build_commit=accbaf2 build_release=9 ;;
   esac
   if [[ -n $fixed_version ]]; then
     [[ $repo_scottland_version == "$fixed_version" ]] ||
