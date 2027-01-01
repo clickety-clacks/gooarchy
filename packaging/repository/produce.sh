@@ -98,9 +98,9 @@ repo_slug=${GOOARCHY_RELEASE_REPOSITORY:-clickety-clacks/gooarchy}
 release_api="https://api.github.com/repos/$repo_slug/releases/latest"
 release_download="https://github.com/$repo_slug/releases/download"
 
-work_parent=${GOOARCHY_BUILD_TMPDIR:-${TMPDIR:-/tmp}}
-mkdir -p -- "$work_parent"
-work_dir=$(mktemp -d "$work_parent/gooarchy-produce.XXXXXX") || die "could not create a private build workspace."
+# makepkg records the workspace path in every package's public .BUILDINFO, so it never follows
+# the operator's environment. /var/tmp is disk-backed, which the kernel build needs.
+work_dir=$(mktemp -d /var/tmp/gooarchy-produce.XXXXXX) || die "could not create a private build workspace."
 chmod 700 "$work_dir"
 output_parent=$(dirname -- "$output_dir")
 mkdir -p -- "$output_parent"
@@ -317,6 +317,8 @@ makepkg_config="$work_dir/makepkg.conf"
   printf 'SIGNPKG=%q\n' 'no'
 } >"$makepkg_config"
 export MAKEPKG_CONF=$makepkg_config
+# An inherited BUILDDIR would override the configuration file.
+export BUILDDIR=$source_build_dir
 
 build_static_recipe() {
   local recipe_file=$1 recipe_dir build_dir recipe_key
