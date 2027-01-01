@@ -40,7 +40,9 @@ or upload files.
 
 makepkg writes the build and recipe directories into each package's public `.BUILDINFO`, so the
 producer always works in a private `/var/tmp/gooarchy-produce.XXXXXX` directory, whatever `TMPDIR`
-or `BUILDDIR` is set to. A `linux-gooarchy` build needs at least 35 GiB free there.
+or `BUILDDIR` is set to. A `linux-gooarchy` build needs at least 35 GiB free there. The space at `/var/tmp` must be a real
+directory, a mount, or a link to a neutral location, never a link into a home directory, because
+makepkg records the physical path.
 `tests/repository-produce-neutral-paths-e2e.sh` checks this in a disposable Arch container.
 
 To import a built Flavorings package, pass the archive for the tag pinned by the current recipe:
