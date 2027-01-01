@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from repository_omarchy_receipt_fixture import CORE_MODULE, SOURCE_REVISION, make_receipt
@@ -25,6 +27,30 @@ REQUIRED = sorted({
     "linux-gooarchy-headers",
 })
 VERSION = "1.0.0-1"
+SKILL = "usr/share/gooarchy/agents/skills/gooarchy/SKILL.md"
+CUSTOMER_FILES = {
+    "usr/bin/gooarchy": b"#!/bin/sh\necho 'Usage: gooarchy TOOL [ARGS...]'\n",
+    "usr/bin/gooarchy-look": b"#!/bin/sh\necho 'Usage: gooarchy-look list [--json]'\n",
+    SKILL: b"Read `/usr/share/gooarchy/agents/skills/gooarchy/SKILL.md`, then run `gooarchy look list --json`.\n"
+           b"Settings are in `~/.config/gooarchy/look.json`; replace `/usr/share/gooarchy/<name>`.\n",
+}
+# Another package's own file, which says nothing about the gooarchy package.
+OTHER_FILES = {"gooarchy-flavorings": {"usr/share/doc/gooarchy-flavorings/README.md": b"Edit `~/.config/x/elsewhere.toml`.\n"}}
+# One of each reference that a customer could not follow, and the quote that names it.
+DEAD_REFERENCES = {
+    b"Tracked in wi_0123abcd.": "wi_0123abcd",
+    b"See http://203.0.113.5/help": "http://203.0.113.5/help",
+    b"Edit `/usr/share/gooarchy/missing.ini`.": "/usr/share/gooarchy/missing.ini",
+    b"Read `docs/missing.md`.": "docs/missing.md",
+    b"Run `gooarchy look list --missing`.": "gooarchy look list --missing",
+    b"Run `gooarchy missing`.": "gooarchy missing",
+    b"Run `sudo gooarchy-look list --absent`.": "sudo gooarchy-look list --absent",
+    b"Run `LANG=C env gooarchy-look list --gone`.": "LANG=C env gooarchy-look list --gone",
+    b"Run `exec gooarchy-look list --lost`.": "exec gooarchy-look list --lost",
+    b"Edit `elsewhere.toml`.": "elsewhere.toml",
+    b"See http://1.1.1.1/refused": "http://1.1.1.1/refused",
+    b"Use the `missing` skill.": "missing",
+}
 PRIMARY_REF = "op://test/vault/primary/private-key"
 BACKUP_REF = "op://test/vault/backup/private-key"
 
@@ -37,7 +63,27 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def create_package(path: Path, name: str) -> None:
+# A program may request an address that turns away this check; a reader may not be sent to one.
+FETCH = "usr/bin/gooarchy-fetch"
+FETCH_SCRIPT = b"""#!/bin/sh
+# Described at http://1.1.1.1/refused-comment
+curl http://1.1.1.1/refused-request
+echo "See http://1.1.1.1/refused-message"
+"""
+
+
+class PublicWeb(BaseHTTPRequestHandler):
+    """Stands in, as an HTTP proxy, for public servers."""
+
+    def do_GET(self) -> None:
+        self.send_response(403 if "refused" in self.path else 200)
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def create_package(path: Path, name: str, files: dict[str, bytes] | None = None) -> None:
     body = (
         f"pkgname = {name}\n"
         f"pkgver = {VERSION}\n"
@@ -53,6 +99,11 @@ def create_package(path: Path, name: str) -> None:
             core = tarfile.TarInfo("usr/lib/wayfire/libscottland.so")
             core.size = len(CORE_MODULE)
             archive.addfile(core, io.BytesIO(CORE_MODULE))
+        for member, content in (files or {}).items():
+            item = tarfile.TarInfo(member)
+            item.size = len(content)
+            item.mode = 0o755 if "/bin/" in member else 0o644
+            archive.addfile(item, io.BytesIO(content))
 
 
 def create_database(path: Path, records: list[tuple[str, str, str]]) -> None:
@@ -66,6 +117,8 @@ def create_database(path: Path, records: list[tuple[str, str, str]]) -> None:
 
 
 class SignAndUploadTests(unittest.TestCase):
+    customer_files = CUSTOMER_FILES
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="gooarchy-signer-test-")
         self.root = Path(self.temp.name)
@@ -99,6 +152,7 @@ class SignAndUploadTests(unittest.TestCase):
         self.install_test_commands()
         self.create_key()
         self.create_checkout_and_transfer()
+        self.receipt = self.root / "customer-check.json"
         self.signed_primary = self.root / "signed-primary"
         signed = self.sign("primary", self.signed_primary)
         self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
@@ -171,7 +225,8 @@ sys.stdout.write('404')
     def create_checkout_and_transfer(self) -> None:
         repository = self.checkout / "packaging/repository"
         repository.mkdir(parents=True)
-        for name in ("sign.sh", "upload.sh", "repository-protocol.py", "read-db.py"):
+        for name in ("sign.sh", "upload.sh", "repository-protocol.py", "read-db.py",
+                     "customer-check.py", "customer-check-allowlist.json"):
             shutil.copy2(ROOT / "packaging/repository" / name, repository / name)
         shutil.copy2(ROOT / "packaging/repository/release-api.py", repository / "release-api-real.py")
         (repository / "release-api.py").write_text("""#!/usr/bin/env python3
@@ -232,6 +287,10 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         run(["git", "-C", str(self.checkout), "commit", "-qm", "signer fixture source"])
         self.commit = run(["git", "-C", str(self.checkout), "rev-parse", "HEAD"]).stdout.strip()
         self.tree = run(["git", "-C", str(self.checkout), "rev-parse", "HEAD^{tree}"]).stdout.strip()
+        self.create_transfer(self.customer_files)
+
+    def create_transfer(self, customer_files: dict[str, bytes]) -> None:
+        """Build the unsigned transfer from this checkout, with these customer-facing gooarchy files."""
         self.bundle.mkdir()
         payload = self.bundle / "payload"
         payload.mkdir()
@@ -240,7 +299,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         for name in REQUIRED:
             filename = f"{name}-{VERSION}-any.pkg.tar.zst"
             path = payload / filename
-            create_package(path, name)
+            create_package(path, name, customer_files if name == "gooarchy" else OTHER_FILES.get(name))
             records.append((name, VERSION, filename))
             packages.append({
                 "name": name,
@@ -288,7 +347,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
 
     def upload(
         self, signed: Path, *, fail_upload: bool = False, omit_asset: bool = False,
-        evidence_mode: str = "valid",
+        evidence_mode: str = "valid", customer_check: str = "fresh",
     ) -> subprocess.CompletedProcess[str]:
         env = self.base_env.copy()
         if fail_upload:
@@ -304,14 +363,33 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
                 receipt["routes"]["readme"]["result"] = "fail"
             evidence.write_text(json.dumps(receipt), encoding="utf-8")
             evidence_args = ["--omarchy-install-evidence", str(evidence)]
+        if customer_check == "fresh":
+            self.check(signed)
+        receipt_args = [] if customer_check == "missing" else ["--customer-check-receipt", str(self.receipt)]
         return run([
             str(self.checkout / "packaging/repository/upload.sh"),
             "--uploader-role", "primary",
             "--signed-bundle", str(signed),
             "--release-notes", str(self.release_notes),
             "--manifest-sha256", self.manifest_hash,
+            *receipt_args,
             *evidence_args,
         ], env=env, check=False)
+
+    def check(self, signed: Path) -> subprocess.CompletedProcess[str]:
+        return run([
+            str(self.checkout / "packaging/repository/customer-check.py"), "check",
+            "--signed-bundle", str(signed),
+            "--manifest-sha256", self.manifest_hash,
+            "--release-notes", str(self.release_notes),
+            "--receipt", str(self.receipt),
+        ], env=self.base_env, check=False)
+
+    def assert_refused(self, result: subprocess.CompletedProcess[str], message: str) -> None:
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(list(self.drafts.iterdir()), [])
+        self.assertEqual(list(self.releases.iterdir()), [])
 
     def latest(self) -> str:
         if not self.state.exists():
@@ -362,6 +440,81 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
                 self.assertEqual(list(self.drafts.iterdir()), [])
                 self.assertEqual(list(self.releases.iterdir()), [])
 
+    def test_upload_requires_a_customer_check_receipt_for_these_exact_bytes(self) -> None:
+        self.assert_refused(self.upload(self.signed_primary, customer_check="missing"), "receipt is required")
+
+        checked = self.check(self.signed_primary)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        good = json.loads(self.receipt.read_text())
+        entry = next(row for row in good["archives"] if row["package"] == "gooarchy")
+        self.assertIn({"path": SKILL, "sha256": hashlib.sha256(CUSTOMER_FILES[SKILL]).hexdigest()}, entry["surfaces"])
+        first, *others = good["archives"]
+        for name, changed in (
+            ("manifest_sha256", {"release": {**good["release"], "manifest_sha256": "0" * 64}}),
+            ("checker sha256", {"checker": {**good["checker"], "sha256": "0" * 64}}),
+            ("archive set", {"archives": [{**first, "sha256": "0" * 64}, *others]}),
+            ("archive set", {"archives": others}),
+            ("release_notes_sha256", {"publication": {**good["publication"], "release_notes_sha256": "0" * 64}}),
+        ):
+            with self.subTest(name=name):
+                self.receipt.write_text(json.dumps({**good, **changed}))
+                result = self.upload(self.signed_primary, customer_check="saved")
+                self.assert_refused(result, "receipt is for a different")
+                self.assertIn(name, result.stderr)
+
+        self.receipt.write_text(json.dumps(good))
+        notes = self.release_notes.read_text()
+        self.release_notes.write_text(notes + "Edited after the check.\n")
+        self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), "different release_notes_sha256")
+        self.release_notes.write_text(notes)
+        uploaded = self.upload(self.signed_primary, customer_check="saved")
+        self.assertEqual(uploaded.returncode, 0, uploaded.stderr)
+        self.assertTrue(self.latest())
+
+    def test_uploader_fixes_an_internal_reference_found_by_the_customer_check_then_publishes(self) -> None:
+        """Uploader journey: check the built transfer, get refused, rewrite the passage, rebuild, publish."""
+        leaked = CUSTOMER_FILES[SKILL] + b"Background is in wi_0123abcd.\n"
+        shutil.rmtree(self.bundle)
+        self.create_transfer({**CUSTOMER_FILES, SKILL: leaked})
+        dirty = self.root / "signed-dirty"
+        signed = self.sign("primary", dirty)
+        self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
+
+        checked = self.check(dirty)
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn("wi_0123abcd", checked.stdout + checked.stderr)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["result"], "fail")
+        found = [(archive["package"], row["file"], row["quote"])
+                 for archive in receipt["archives"] for row in archive["findings"]]
+        self.assertEqual(found, [("gooarchy", SKILL, "wi_0123abcd")])
+        self.assertEqual(receipt["publication"]["findings"], [])
+        self.assert_refused(self.upload(dirty, customer_check="saved"), "receipt is not clean")
+        self.assertFalse(self.latest())
+
+        # The passage is rewritten and a new transfer is built and signed; the old receipt no longer applies.
+        shutil.rmtree(self.bundle)
+        self.create_transfer(CUSTOMER_FILES)
+        clean = self.root / "signed-clean"
+        signed = self.sign("primary", clean)
+        self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
+        self.assert_refused(self.upload(clean, customer_check="saved"), "receipt is for a different release manifest_sha256")
+
+        checked = self.check(clean)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["result"], "pass")
+        self.assertEqual([row for archive in receipt["archives"] for row in archive["findings"]], [])
+        uploaded = self.upload(clean, customer_check="saved")
+        self.assertEqual(uploaded.returncode, 0, uploaded.stderr)
+        latest = self.latest()
+        self.assertTrue(latest)
+        published = self.releases / latest / f"gooarchy-{VERSION}-any.pkg.tar.zst"
+        with tarfile.open(published, "r:*") as archive:
+            stream = archive.extractfile(SKILL)
+            assert stream is not None
+            self.assertEqual(stream.read(), CUSTOMER_FILES[SKILL])
+
     def test_upload_failures_never_advance_latest(self) -> None:
         failed_upload = self.upload(self.signed_primary, fail_upload=True)
         self.assertNotEqual(failed_upload.returncode, 0)
@@ -408,6 +561,38 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(list(self.drafts.iterdir()), [])
         self.assertFalse(self.state.exists())
+
+
+class CustomerCheckFindingTests(SignAndUploadTests):
+    """The same signed transfer, with a skill that points at things customers do not have."""
+
+    customer_files = {**CUSTOMER_FILES, FETCH: FETCH_SCRIPT,
+                      SKILL: CUSTOMER_FILES[SKILL] + b"Open http://1.1.1.1/help\n" + b"\n".join(DEAD_REFERENCES)}
+
+    def test_findings_refuse_upload(self) -> None:
+        web = HTTPServer(("127.0.0.1", 0), PublicWeb)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        self.base_env.update(http_proxy=f"http://127.0.0.1:{web.server_port}", no_proxy="")
+        self.release_notes.write_text("Fixes art_89abcdef.\n")
+        checked = self.check(self.signed_primary)
+        self.assertNotEqual(checked.returncode, 0)
+        receipt = json.loads(self.receipt.read_text())
+        rows = [row for archive in receipt["archives"] for row in archive["findings"]]
+        findings = {(row["file"], row["quote"]) for row in rows + receipt["publication"]["findings"]}
+        self.assertEqual(findings, {(SKILL, quote) for quote in DEAD_REFERENCES.values()}
+                         | {(FETCH, "http://1.1.1.1/refused-comment"), (FETCH, "http://1.1.1.1/refused-message")}
+                         | {("release-notes", "art_89abcdef")})
+        self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), "receipt is not clean")
+
+
+def load_tests(loader: unittest.TestLoader, tests: unittest.TestSuite, pattern: str | None) -> unittest.TestSuite:
+    """The finding case reuses the transfer fixture without repeating its tests."""
+    return unittest.TestSuite([
+        loader.loadTestsFromTestCase(SignAndUploadTests),
+        CustomerCheckFindingTests("test_findings_refuse_upload"),
+    ])
 
 
 if __name__ == "__main__":

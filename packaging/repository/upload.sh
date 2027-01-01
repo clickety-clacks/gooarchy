@@ -17,11 +17,14 @@ Usage: packaging/repository/upload.sh --uploader-role primary \
        --signed-bundle <signed-transfer-directory> \
        --release-notes <approved-release-notes-file> \
        --manifest-sha256 <64-hex-digits> \
+       --customer-check-receipt <receipt.json> \
        [--omarchy-install-evidence <vm-evidence.json>]
 
 Verifies the signed transfer, uploads a complete GitHub Release draft, reads
 every asset back byte-for-byte, forwards the supplied release notes unchanged,
 and makes it latest only as the final step.
+The receipt is a clean customer-check.py result for this exact transfer and
+these release notes; upload refuses without it.
 Changed Scottland archives require matching x86_64 Omarchy install evidence.
 Signing authority alone does not authorize this separate upload operation.
 USAGE
@@ -31,6 +34,7 @@ USAGE
 signed_bundle=
 release_notes_file=
 expected_manifest_sha256=
+customer_check_receipt=
 uploader_role=
 evidence_args=()
 while (($#)); do
@@ -48,6 +52,11 @@ while (($#)); do
     --manifest-sha256)
       (($# >= 2)) || usage
       expected_manifest_sha256=$2
+      shift 2
+      ;;
+    --customer-check-receipt)
+      (($# >= 2)) || usage
+      customer_check_receipt=$2
       shift 2
       ;;
     --omarchy-install-evidence)
@@ -70,6 +79,8 @@ done
 [[ -n $signed_bundle && -n $release_notes_file && $expected_manifest_sha256 =~ ^[0-9a-f]{64}$ ]] || usage
 [[ -d $signed_bundle && ! -L $signed_bundle ]] || die "signed transfer must be a regular directory."
 [[ -f $release_notes_file && -s $release_notes_file ]] || die "release notes must be a non-empty file."
+[[ -n $customer_check_receipt ]] || die "a customer check receipt is required: run packaging/repository/customer-check.py check and pass --customer-check-receipt."
+[[ -f $customer_check_receipt ]] || die "the customer check receipt does not exist."
 
 checkout_branch=$(git -C "$repo_root" branch --show-current)
 [[ $checkout_branch == main ]] || die "upload from Gooarchy main, not $checkout_branch."
@@ -132,6 +143,13 @@ source_tree=$(jq -r '.source_tree' <<<"$signed_summary")
 signer_role=$(jq -r '.signer_role' <<<"$signed_summary")
 [[ $source_commit == "$checkout_commit" && $source_tree == "$checkout_tree" ]] ||
   die "signed transfer source identity does not match this clean Gooarchy main checkout."
+
+# Publish the same release-notes bytes that the receipt is checked against.
+cp -- "$release_notes_file" "$work_dir/release-notes.md"
+release_notes_file="$work_dir/release-notes.md"
+python3 "$script_dir/customer-check.py" verify --signed-bundle "$snapshot" \
+  --manifest-sha256 "$expected_manifest_sha256" --release-notes "$release_notes_file" \
+  --receipt "$customer_check_receipt" || die "the customer check receipt does not clear this release."
 
 public_home="$work_dir/public-gnupg"
 mkdir -m 700 "$public_home"

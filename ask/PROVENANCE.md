@@ -5,7 +5,8 @@ at commit `fb0a2a149b4e90265c241d48e3ded5aa7e8a1e86`. The MIT notice is in
 [LICENSE](LICENSE). The Git history of this directory records the source import
 and the Gooarchy adaptation separately.
 
-The packaged bridge resolves its dependency versions from `bridge/package-lock.json`.
+The packaged bridge resolves its dependency versions from the source repository's
+[package-lock.json](https://github.com/clickety-clacks/gooarchy/blob/main/ask/bridge/package-lock.json).
 The [FFF v0.10.5](https://github.com/dmtrKovalenko/fff/tree/459ebcdbdba094843fe5339a1a7f7dae4ced2d82)
 MIT license covers the FFF modules. The
 [Codex 0.153.4](https://github.com/openai/codex/tree/rust-v0.153.4)
