@@ -65,3 +65,14 @@ jobs:
         run: pacman -Sy --noconfirm --needed diffutils
       - name: Check the repository step's bootstrap download with real pacman
         run: bash tests/repository-bootstrap-download-e2e.sh
+
+  repository-produce-neutral-paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools the repository producer uses
+        run: pacman -Syu --noconfirm --needed base-devel git jq python
+      - name: Check produced packages record only the producer's private build paths
+        run: bash tests/repository-produce-neutral-paths-e2e.sh
