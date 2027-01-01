@@ -27,8 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
-CHECK = "gooarchy-customer-check-a"
-VERSION = 1
+SCHEMA = "gooarchy-customer-check-v1"
 NOTES = "release-notes"
 COMPILED = " (usage text)"
 HERE = Path(__file__).resolve().parent
@@ -51,7 +50,7 @@ RUN = re.compile(r"\b(?:[Rr]un|[Tt]ry|[Uu]se)\s+`?(" + OWN + r"[a-z0-9_-]*(?:\s+
 DOC = re.compile(r"\.(?:md|txt|\d\.gz)$|(?:^|/)(?:README|NOTICE)[^/]*$|^" + NOTES + "$")
 # Files that are program code: only what they say to a reader is checked for paths and commands.
 CODE = re.compile(r"\.(?:qml|js|py|sh|h)$")
-SAID = re.compile(r"""^[ \t]*(?:#|//|\*)[^\n]*$|^[^\n]*\b(?:echo|printf|print|die|fail|warn)\b[^\n]*$"""
+SAID = re.compile(r"""^[ \t]*(?:#|//|\*)[^\n]*$|^[^\n]*\b(?:echo|printf|print|die|fail|warn|error|raise|help)\b[^\n]*$"""
                   r"""|<<-?[ ]*['"]?(\w+)['"]?[^\n]*\n.*?^\s*\1$|\"{3}.*?\"{3}""", re.M | re.S)
 # Skills the base system provides: Omarchy, which scottland-omarchy is installed on, ships its own.
 BASE_SKILLS = {"omarchy"}
@@ -71,8 +70,8 @@ def skip_reason(name: str) -> str | None:
         return "third-party library code"
     if name.startswith("usr/lib/modules/"):
         return "kernel build tree"
-    if name.startswith("usr/share/licenses/") and not re.fullmatch(r"usr/share/licenses/[^/]+/NOTICE[^/]*", name):
-        return "verbatim licence text"
+    if name.startswith("usr/share/licenses/") and not re.fullmatch(r"usr/share/licenses/[^/]+/[^/]+", name):
+        return "third-party licence text"
     if re.search(r"\.(?:so[.\d]*|node)$", name):
         return "shared library"
     if name.endswith("-upstream"):
@@ -89,6 +88,7 @@ class Transfer:
         self.links: dict[str, str] = {}       # absolute symlink path -> absolute target
         self.programs: dict[str, bytes] = {}  # absolute path -> contents
         self.texts: dict[tuple[str, str], str] = {}
+        self.surfaces: list[dict[str, str]] = []  # files read, with the digest of their bytes
         self.skipped: list[dict[str, str]] = []
         self.packages: set[str] = set()
         self.skills: set[str] = set()
@@ -141,6 +141,7 @@ class Transfer:
                     self.skipped.append(row)
                 continue
             data = archive.extractfile(member).read()
+            surface = {"package": package, "path": name, "sha256": hashlib.sha256(data).hexdigest()}
             if name.endswith(".gz") and name.startswith("usr/share/man/"):
                 data = gzip.decompress(data)
             if member.mode & 0o111:
@@ -149,6 +150,7 @@ class Transfer:
                 usage = usage_text(data)
                 if usage:
                     self.texts[package, name + COMPILED] = usage
+                    self.surfaces.append({**surface, "read": "usage text"})
                 else:
                     self.skipped.append({"package": package, "file": name, "reason": "compiled program without usage text"})
                 continue
@@ -164,6 +166,7 @@ class Transfer:
             if posixpath.basename(name) == "SKILL.md":
                 self.skills.add(posixpath.basename(posixpath.dirname(name)))
             self.texts[package, name] = text
+            self.surfaces.append({**surface, "read": "pkgdesc, url, optdepend"} if name == ".PKGINFO" else surface)
 
     def command(self, name: str) -> str | None:
         """Path of a shipped command: on PATH, or a tool its front command dispatches to."""
@@ -385,42 +388,78 @@ def protocol(bundle: Path, manifest_sha256: str) -> dict:
 
 
 def identity(manifest: dict, bundle: Path, notes: Path) -> dict:
+    """What a receipt is bound to. upload.sh recomputes this from its own copy."""
+    commit = subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
     return {
-        "check": CHECK,
-        "version": VERSION,
-        "manifest_sha256": sha256(bundle / "manifest.json"),
-        "source_commit": manifest["source_commit"],
-        "source_tree": manifest["source_tree"],
-        "archives": {p["filename"]: sha256(bundle / "payload" / p["filename"]) for p in manifest["packages"]},
-        "release_notes_sha256": sha256(notes),
+        "schema": SCHEMA,
+        "release": {
+            "manifest_sha256": sha256(bundle / "manifest.json"),
+            "source_commit": manifest["source_commit"],
+            "source_tree": manifest["source_tree"],
+        },
+        "checker": {"commit": commit.stdout.strip(), "sha256": sha256(Path(__file__).resolve())},
+        "archives": [{"filename": p["filename"], "package": p["name"], "version": p["version"],
+                      "sha256": sha256(bundle / "payload" / p["filename"])} for p in manifest["packages"]],
+        "publication": {"release_notes_sha256": sha256(notes)},
     }
 
 
-def open_findings(findings: list[dict]) -> list[dict]:
+def open_findings(receipt: dict) -> list[tuple[str, dict]]:
     """Findings without an entry in the allowlist, which only the product owner adds to."""
     entries = json.loads(ALLOWLIST.read_text(encoding="utf-8"))["entries"]
     allowed = {(e["package"], e["file"], e["quote"]) for e in entries if e["reason"] and e["approved_by"]}
-    return [f for f in findings if (f["package"], f["file"], f["quote"]) not in allowed]
+    found = [(archive["package"], row) for archive in receipt["archives"] for row in archive["findings"]]
+    found += [(NOTES, row) for row in receipt["publication"]["findings"]]
+    return [(package, row) for package, row in found if (package, row["file"], row["quote"]) not in allowed]
 
 
-def inspect(archives: list[tuple[str, Path]], notes: Path) -> dict:
+def inspect(bound: dict, payload: Path, notes: Path) -> dict:
+    """The receipt: the identity it is bound to, with what was read and found."""
     transfer = Transfer()
     errors = []
-    for package, path in archives:
+    for archive in bound["archives"]:
         try:
-            transfer.add_archive(package, path)
+            transfer.add_archive(archive["package"], payload / archive["filename"])
         except (OSError, ValueError, EOFError, tarfile.TarError) as error:
-            errors.append(f"{path.name}: {error}")
+            errors.append(f"{archive['filename']}: {error}")
     transfer.texts[NOTES, NOTES] = notes.read_text(encoding="utf-8")
     checker = Checker(transfer)
     checker.run()
-    return {
-        "files_read": [{"package": package, "file": name} for package, name in transfer.texts],
-        "files_skipped": transfer.skipped,
-        "findings": checker.findings,
+
+    def rows(table: list[dict], package: str) -> list[dict]:
+        return [{k: v for k, v in row.items() if k != "package"} for row in table if row["package"] == package]
+
+    receipt = {
+        **bound,
+        "archives": [{**archive, "surfaces": rows(transfer.surfaces, archive["package"]),
+                      "skipped": rows(transfer.skipped, archive["package"]),
+                      "findings": rows(checker.findings, archive["package"])} for archive in bound["archives"]],
+        "resolution": {
+            "packages": [{"name": a["package"], "version": a["version"]} for a in bound["archives"]],
+            "urls": sorted({url for url, _ in checker.urls}),
+        },
+        "publication": {**bound["publication"], "findings": rows(checker.findings, NOTES)},
         "errors": errors,
-        "clean": not errors and not open_findings(checker.findings),
     }
+    receipt["result"] = "fail" if errors or open_findings(receipt) else "pass"
+    return receipt
+
+
+def verify(receipt: dict, bound: dict) -> None:
+    def same(name: str, theirs: object, ours: object) -> None:
+        if theirs != ours:
+            raise ValueError(f"the receipt is for a different {name}")
+
+    same("schema", receipt["schema"], bound["schema"])
+    for section in ("release", "checker"):
+        for key, value in bound[section].items():
+            same(f"{section} {key}", receipt[section][key], value)
+    keys = ("filename", "package", "version", "sha256")
+    same("archive set", [{k: a[k] for k in keys} for a in receipt["archives"]], bound["archives"])
+    same("release_notes_sha256", receipt["publication"]["release_notes_sha256"],
+         bound["publication"]["release_notes_sha256"])
+    if receipt["result"] != "pass" or receipt["errors"] or open_findings(receipt):
+        raise ValueError("the receipt is not clean")
 
 
 def main() -> int:
@@ -435,25 +474,19 @@ def main() -> int:
         manifest = protocol(args.signed_bundle, args.manifest_sha256)
         bound = identity(manifest, args.signed_bundle, args.release_notes)
         if args.command == "verify":
-            receipt = json.loads(args.receipt.read_text(encoding="utf-8"))
-            for key, value in bound.items():
-                if receipt[key] != value:
-                    raise ValueError(f"the receipt is for a different {key}")
-            if receipt["clean"] is not True or receipt["errors"] or open_findings(receipt["findings"]):
-                raise ValueError("the receipt is not clean")
+            verify(json.loads(args.receipt.read_text(encoding="utf-8")), bound)
             return 0
-        report = inspect([(p["name"], args.signed_bundle / "payload" / p["filename"]) for p in manifest["packages"]],
-                         args.release_notes)
-        args.receipt.write_text(json.dumps({**bound, **report}, indent=2) + "\n", encoding="utf-8")
+        receipt = inspect(bound, args.signed_bundle / "payload", args.release_notes)
+        args.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f"customer-check: {error}", file=sys.stderr)
         return 1
-    for row in open_findings(report["findings"]):
-        print(f"{row['package']}: {row['file']}: {row['quote']}: {row['reason']}")
-    for error in report["errors"]:
+    for package, row in open_findings(receipt):
+        print(f"{package}: {row['file']}: {row['quote']}: {row['reason']}")
+    for error in receipt["errors"]:
         print(f"error: {error}")
-    print(f"Customer check: {'clean' if report['clean'] else 'not clean'}")
-    return 0 if report["clean"] else 1
+    print(f"Customer check: {receipt['result']}")
+    return 0 if receipt["result"] == "pass" else 1
 
 
 if __name__ == "__main__":

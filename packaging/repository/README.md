@@ -149,7 +149,7 @@ These are not findings, by rule:
 - In program code, paths and commands outside comments, messages and help text.
 - The `omarchy` skill, which Omarchy itself provides.
 
-It does not read package build metadata, licence texts, kernel build trees, third-party library code,
+It does not read package build metadata, licence texts of bundled third-party components, kernel build trees, third-party library code,
 shared libraries, images, the packaged source bundle, or the third-party `cua-driver-upstream`
 program. The receipt lists every file read and, with the reason, what was skipped.
 
@@ -157,8 +157,12 @@ Clear a finding by rewriting the passage and building a new transfer. Only the p
 exceptions, in `packaging/repository/customer-check-allowlist.json`; each entry names the `package`,
 `file`, `quote`, `reason` and `approved_by`. The list starts empty.
 
-The receipt records the manifest SHA-256, source commit and tree, every archive's SHA-256, the
-release-notes SHA-256, the files read, and the findings. It is private: keep it outside the checkout,
+The receipt is JSON. `release` holds the manifest SHA-256 and the source commit and tree; `checker`
+holds the commit and SHA-256 of the check itself. `archives` has one self-contained entry per
+archive: filename, package, version, SHA-256, each file read with its SHA-256, what was skipped, and
+findings. `resolution` lists the packages used to resolve references and the public addresses
+checked. `publication` holds the release-notes SHA-256 and their findings. `result` is `pass` or
+`fail`. Run the check from the same clean checkout that will upload. The receipt is private: keep it outside the checkout,
 and never attach it to a release or quote it in public text.
 
 ## Upload
@@ -184,7 +188,8 @@ packaging/repository/upload.sh --uploader-role primary \
 ```
 
 Upload refuses, before it reads the token, when the customer check receipt is missing, is not clean,
-or was written for a different manifest, set of archives, or release notes.
+or was written for a different manifest, set of archives or release notes, or by a different
+version of the check.
 
 The required UTF-8 release-notes file becomes the public release description exactly as supplied.
 Write it in product terms, report observed failures plainly, and identify behavior that remains

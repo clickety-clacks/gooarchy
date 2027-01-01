@@ -413,18 +413,21 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         checked = self.check(self.signed_primary)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         good = json.loads(self.receipt.read_text())
-        self.assertIn({"package": "gooarchy", "file": SKILL}, good["files_read"])
-        archive = next(iter(good["archives"]))
-        fewer = {name: value for name, value in good["archives"].items() if name != archive}
-        for field, value in (
-            ("manifest_sha256", "0" * 64),
-            ("archives", {**good["archives"], archive: "0" * 64}),
-            ("archives", fewer),
-            ("release_notes_sha256", "0" * 64),
+        entry = next(row for row in good["archives"] if row["package"] == "gooarchy")
+        self.assertIn({"path": SKILL, "sha256": hashlib.sha256(CUSTOMER_FILES[SKILL]).hexdigest()}, entry["surfaces"])
+        first, *others = good["archives"]
+        for name, changed in (
+            ("manifest_sha256", {"release": {**good["release"], "manifest_sha256": "0" * 64}}),
+            ("checker sha256", {"checker": {**good["checker"], "sha256": "0" * 64}}),
+            ("archive set", {"archives": [{**first, "sha256": "0" * 64}, *others]}),
+            ("archive set", {"archives": others}),
+            ("release_notes_sha256", {"publication": {**good["publication"], "release_notes_sha256": "0" * 64}}),
         ):
-            with self.subTest(field=field):
-                self.receipt.write_text(json.dumps({**good, field: value}))
-                self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), f"different {field}")
+            with self.subTest(name=name):
+                self.receipt.write_text(json.dumps({**good, **changed}))
+                result = self.upload(self.signed_primary, customer_check="saved")
+                self.assert_refused(result, "receipt is for a different")
+                self.assertIn(name, result.stderr)
 
         self.receipt.write_text(json.dumps(good))
         notes = self.release_notes.read_text()
@@ -492,7 +495,9 @@ class CustomerCheckFindingTests(SignAndUploadTests):
         self.release_notes.write_text("Fixes art_89abcdef.\n")
         checked = self.check(self.signed_primary)
         self.assertNotEqual(checked.returncode, 0)
-        findings = {(row["file"], row["quote"]) for row in json.loads(self.receipt.read_text())["findings"]}
+        receipt = json.loads(self.receipt.read_text())
+        rows = [row for archive in receipt["archives"] for row in archive["findings"]]
+        findings = {(row["file"], row["quote"]) for row in rows + receipt["publication"]["findings"]}
         self.assertEqual(findings, {(SKILL, quote) for quote in DEAD_REFERENCES.values()}
                          | {("release-notes", "art_89abcdef")})
         self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), "receipt is not clean")
