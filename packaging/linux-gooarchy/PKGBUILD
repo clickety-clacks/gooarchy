@@ -11,7 +11,7 @@ pkgbase=linux-gooarchy
 _omarchy_commit=8d103ac6e3edeaf4dff8a71de671c00aad78e443
 pkgver=7.2.8
 _omarchy_pkgrel=2
-_gooarchy_rel=1
+_gooarchy_rel=2
 _gooarchy_patches=(
 )
 _kernel_sha256sums=('12e8d5a973d1ad7c5a5c69882e4022b131ed715db7003fdcd760ddf8c3e51941' 'SKIP')
