@@ -27,12 +27,16 @@ REQUIRED = sorted({
     "linux-gooarchy-headers",
 })
 VERSION = "1.0.0-1"
+# A made-up machine name; the fixture adds its digest to its own copy of the check.
+HOST = "quillfen"
+HOST_DIGEST = hashlib.sha256(HOST.encode()).hexdigest()
 SKILL = "usr/share/gooarchy/agents/skills/gooarchy/SKILL.md"
 CUSTOMER_FILES = {
     "usr/bin/gooarchy": b"#!/bin/sh\necho 'Usage: gooarchy TOOL [ARGS...]'\n",
     "usr/bin/gooarchy-look": b"#!/bin/sh\necho 'Usage: gooarchy-look list [--json]'\n",
     SKILL: b"Read `/usr/share/gooarchy/agents/skills/gooarchy/SKILL.md`, then run `gooarchy look list --json`.\n"
-           b"Settings are in `~/.config/gooarchy/look.json`; replace `/usr/share/gooarchy/<name>`.\n",
+           b"Settings are in `~/.config/gooarchy/look.json`; replace `/usr/share/gooarchy/<name>`.\n"
+           b"Quillfens and requillfened are ordinary words that contain a machine name.\n",
 }
 # Another package's own file, which says nothing about the gooarchy package.
 OTHER_FILES = {"gooarchy-flavorings": {"usr/share/doc/gooarchy-flavorings/README.md": b"Edit `~/.config/x/elsewhere.toml`.\n"}}
@@ -51,6 +55,14 @@ DEAD_REFERENCES = {
     b"See http://1.1.1.1/refused": "http://1.1.1.1/refused",
     b"Use the `missing` skill.": "missing",
 }
+# The machine name as prose, a program comment, a host:port value and an SSH argument.
+HOST_FILES = {
+    "usr/share/doc/gooarchy/HOSTS.md": b"Built on Quillfen, then copied.\n",
+    "usr/bin/gooarchy-sync": b"#!/bin/sh\n# Mirrors quillfen nightly\ntrue\n",
+    "usr/share/gooarchy/hub.conf": b"hub = quillfen:4390\n",
+    "usr/share/gooarchy/remote.conf": b"remote = ssh builder@QUILLFEN\n",
+}
+FLAVORINGS_HOST_FILE = "usr/share/doc/gooarchy-flavorings/HOSTS.md"
 PRIMARY_REF = "op://test/vault/primary/private-key"
 BACKUP_REF = "op://test/vault/backup/private-key"
 
@@ -118,6 +130,7 @@ def create_database(path: Path, records: list[tuple[str, str, str]]) -> None:
 
 class SignAndUploadTests(unittest.TestCase):
     customer_files = CUSTOMER_FILES
+    other_files = OTHER_FILES
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="gooarchy-signer-test-")
@@ -228,6 +241,10 @@ sys.stdout.write('404')
         for name in ("sign.sh", "upload.sh", "repository-protocol.py", "read-db.py",
                      "customer-check.py", "customer-check-allowlist.json"):
             shutil.copy2(ROOT / "packaging/repository" / name, repository / name)
+        checker = repository / "customer-check.py"
+        source = checker.read_text()
+        self.assertEqual(source.count("HOST_NAMES = {\n"), 1)
+        checker.write_text(source.replace("HOST_NAMES = {\n", f'HOST_NAMES = {{\n    "{HOST_DIGEST}",\n'))
         shutil.copy2(ROOT / "packaging/repository/release-api.py", repository / "release-api-real.py")
         (repository / "release-api.py").write_text("""#!/usr/bin/env python3
 import argparse, hashlib, json, os, shutil, sys
@@ -299,7 +316,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         for name in REQUIRED:
             filename = f"{name}-{VERSION}-any.pkg.tar.zst"
             path = payload / filename
-            create_package(path, name, customer_files if name == "gooarchy" else OTHER_FILES.get(name))
+            create_package(path, name, customer_files if name == "gooarchy" else self.other_files.get(name))
             records.append((name, VERSION, filename))
             packages.append({
                 "name": name,
@@ -566,7 +583,9 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
 class CustomerCheckFindingTests(SignAndUploadTests):
     """The same signed transfer, with a skill that points at things customers do not have."""
 
-    customer_files = {**CUSTOMER_FILES, FETCH: FETCH_SCRIPT,
+    other_files = {"gooarchy-flavorings": {**OTHER_FILES["gooarchy-flavorings"],
+                                           FLAVORINGS_HOST_FILE: b"Ask quillfen.\n"}}
+    customer_files = {**CUSTOMER_FILES, **HOST_FILES, FETCH: FETCH_SCRIPT,
                       SKILL: CUSTOMER_FILES[SKILL] + b"Open http://1.1.1.1/help\n" + b"\n".join(DEAD_REFERENCES)}
 
     def test_findings_refuse_upload(self) -> None:
@@ -575,7 +594,7 @@ class CustomerCheckFindingTests(SignAndUploadTests):
         self.addCleanup(web.server_close)
         self.addCleanup(web.shutdown)
         self.base_env.update(http_proxy=f"http://127.0.0.1:{web.server_port}", no_proxy="")
-        self.release_notes.write_text("Fixes art_89abcdef.\n")
+        self.release_notes.write_text("Fixes art_89abcdef, tested on quillfen.\n")
         checked = self.check(self.signed_primary)
         self.assertNotEqual(checked.returncode, 0)
         receipt = json.loads(self.receipt.read_text())
@@ -583,7 +602,9 @@ class CustomerCheckFindingTests(SignAndUploadTests):
         findings = {(row["file"], row["quote"]) for row in rows + receipt["publication"]["findings"]}
         self.assertEqual(findings, {(SKILL, quote) for quote in DEAD_REFERENCES.values()}
                          | {(FETCH, "http://1.1.1.1/refused-comment"), (FETCH, "http://1.1.1.1/refused-message")}
+                         | {(file, HOST_DIGEST) for file in (*HOST_FILES, FLAVORINGS_HOST_FILE, "release-notes")}
                          | {("release-notes", "art_89abcdef")})
+        self.assertNotIn(HOST, (checked.stdout + checked.stderr + self.receipt.read_text()).lower())
         self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), "receipt is not clean")
 
 

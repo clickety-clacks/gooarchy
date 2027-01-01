@@ -135,6 +135,8 @@ programs. It never runs a shipped program. It prints each finding and exits nonz
 one. It reports:
 
 - internal record identifiers;
+- internal machine names, as whole words in any case. The check holds only their SHA-256 digests and
+  quotes a finding by digest; a longer word that contains a name is not a finding;
 - web addresses that do not open without signing in or are on a private network;
 - paths under `/usr`, `/etc` or `/opt` with one of our names in them, and relative file paths in docs,
   that the packages do not provide;
@@ -241,7 +243,8 @@ reported against the exact source tree and transfer.
 receipt publishes, and a finding, a missing receipt, or a receipt for another manifest, archive or
 release notes refuses before the vault is read. Its uploader journey checks a transfer whose skill
 names an internal record, is refused, rebuilds the transfer with the passage rewritten, and publishes
-the corrected package. A local stand-in answers for public web
+the corrected package. Machine names are tested with a synthetic name, whose digest the test adds to its
+copy of the check. A local stand-in answers for public web
 addresses; the test opens no real ones.
 `tests/repository-build-dependencies-test.py` exercises the producer's build boundary with local
 command fixtures: only `makedepends` and `checkdepends` are preflighted, missing build tools stop

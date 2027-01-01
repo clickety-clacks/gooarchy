@@ -37,6 +37,21 @@ ALLOWLIST = HERE / "customer-check-allowlist.json"
 OWN = r"(?:gooarchy|scottland|agentd|attentiond|cua-driver|cua-cursor)"
 OWN_NAME = re.compile(OWN + r"(?:[-_][a-z0-9]+)*")
 RECORD = re.compile(r"(?<![A-Za-z0-9_])(?:wi|asg|att|art|dr|s)_[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?(?![A-Za-z0-9_])")
+# SHA-256 of each internal machine name in lower case; the names stay out of this public file.
+HOST_NAMES = {
+    "2c8c4f00dee0bb25cb5cda2ef243456e7fa9a11dbb37a24b159d3c35177a0393",
+    "34831eccb70007e3ed06bb8ba0e2c80e661c440d09fb6513c96cd1fdeb5c57cc",
+    "425f582e5c8a6b5a980f2cfe36b5f057b8052c7ba70ff2c9802c8f5ccf2178af",
+    "833dc869548f1c4cf789a9fed733def2aae92697070cb31066b883ea6f91d4aa",
+    "8b3d8d8d557b66d3a2524117171e1ad4cb6affb18b29f5ef2196755736d649ef",
+    "b6ff9914366deb5d4d4a43d7d44c85ec462977d28600694816168ff707ade897",
+    "c0d93ea09e20eb4c5ca5b8f26dead01bd67c5599fadc8ceb44ba7e24d48722fc",
+    "c6c2307ac025abfed680cb646bc38ca3c3d6e02662a0f2faa143dcff22268a49",
+    "c9bc5884fe86a6255d97633cb65e61d4a73f7eca69206fdfdc692d5bc6c6ec67",
+    "d2f447346a412ee95872a46a3e2fa1348d08af52ff6ab3edd4dc48ed30c8660a",
+    "e5f3fb38acf855bcada5710aad0bb6ef29e18a4a71e646df138d4e0fa88c66c2",
+    "fe05771a3d1c86c1f2849cb099d8f5377f65e461ba999dbacf8337cdd501743e",
+}
 URL = re.compile(r"""https?://(?:<[^>\s]+>|\$?\{[^}\s]*\}|[^\s<>`"'\\)\]|])+""")
 OWN_PATH = re.compile(r"(?<![\w.~$}/*%-])/(?:usr|etc|opt)/[^\s`\"'()<>,;:=|&\\\]}$]*")
 LINK = re.compile(r"\[[^\]\n]*\]\(([^\s)]+)\)")
@@ -232,6 +247,11 @@ class Checker:
     def check_text(self, where: tuple[str, str], text: str) -> None:
         for match in RECORD.finditer(text):
             self.find(where, match.group(), "internal record identifier")
+        # Quoted by digest, so that neither the receipt nor an allowlist entry spells the name.
+        for word in sorted({word.lower() for word in re.findall(r"[A-Za-z]+", text)}):
+            name = hashlib.sha256(word.encode()).hexdigest()
+            if name in HOST_NAMES:
+                self.find(where, name, "internal machine name, quoted as its SHA-256")
         code = not DOC.search(where[1]) and bool(CODE.search(where[1]) or text.startswith("#!"))
         # XML document types and namespaces are identifiers, not links.
         linked = re.sub(r"<!DOCTYPE[^>]*>|xmlns[:\w]*=\S+", "", text)
