@@ -14,9 +14,10 @@ Gooarchy install.
 ## Install and update
 
 Read the [repository README](https://github.com/clickety-clacks/gooarchy/blob/main/README.md)
-for the current install command. The installer is `install.sh` at the top of a source checkout, not
-part of the installed package; its `--help` lists the options. Run it from a checkout as the desktop
-user, not root. Rerun it to retry a failed install or update; inspect
+for the current install command. The
+[installer](https://github.com/clickety-clacks/gooarchy/blob/main/install.sh) is a script at the top
+of a source checkout, not part of the installed package; its `--help` lists the options. Run it from
+a checkout as the desktop user, not root. Rerun it to retry a failed install or update; inspect
 `~/.local/state/gooarchy/install.log` and its package manifests after a failure.
 An install may already have changed packages before it stopped. The installer records source and
 package identity, and a dirty or different checkout can build local packages instead of using the

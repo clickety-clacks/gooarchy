@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from repository_omarchy_receipt_fixture import CORE_MODULE, SOURCE_REVISION, make_receipt
@@ -32,6 +34,8 @@ CUSTOMER_FILES = {
     SKILL: b"Read `/usr/share/gooarchy/agents/skills/gooarchy/SKILL.md`, then run `gooarchy look list --json`.\n"
            b"Settings are in `~/.config/gooarchy/look.json`; replace `/usr/share/gooarchy/<name>`.\n",
 }
+# Another package's own file, which says nothing about the gooarchy package.
+OTHER_FILES = {"gooarchy-flavorings": {"usr/share/doc/gooarchy-flavorings/README.md": b"Edit `~/.config/x/elsewhere.toml`.\n"}}
 # One of each reference that a customer could not follow, and the quote that names it.
 DEAD_REFERENCES = {
     b"Tracked in wi_0123abcd.": "wi_0123abcd",
@@ -40,6 +44,11 @@ DEAD_REFERENCES = {
     b"Read `docs/missing.md`.": "docs/missing.md",
     b"Run `gooarchy look list --missing`.": "gooarchy look list --missing",
     b"Run `gooarchy missing`.": "gooarchy missing",
+    b"Run `sudo gooarchy-look list --absent`.": "sudo gooarchy-look list --absent",
+    b"Run `LANG=C env gooarchy-look list --gone`.": "LANG=C env gooarchy-look list --gone",
+    b"Run `exec gooarchy-look list --lost`.": "exec gooarchy-look list --lost",
+    b"Edit `elsewhere.toml`.": "elsewhere.toml",
+    b"See http://1.1.1.1/refused": "http://1.1.1.1/refused",
     b"Use the `missing` skill.": "missing",
 }
 PRIMARY_REF = "op://test/vault/primary/private-key"
@@ -52,6 +61,26 @@ def run(command: list[str], *, env: dict[str, str] | None = None, check: bool = 
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# A program may request an address that turns away this check; a reader may not be sent to one.
+FETCH = "usr/bin/gooarchy-fetch"
+FETCH_SCRIPT = b"""#!/bin/sh
+# Described at http://1.1.1.1/refused-comment
+curl http://1.1.1.1/refused-request
+echo "See http://1.1.1.1/refused-message"
+"""
+
+
+class PublicWeb(BaseHTTPRequestHandler):
+    """Stands in, as an HTTP proxy, for public servers."""
+
+    def do_GET(self) -> None:
+        self.send_response(403 if "refused" in self.path else 200)
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        pass
 
 
 def create_package(path: Path, name: str, files: dict[str, bytes] | None = None) -> None:
@@ -270,7 +299,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         for name in REQUIRED:
             filename = f"{name}-{VERSION}-any.pkg.tar.zst"
             path = payload / filename
-            create_package(path, name, customer_files if name == "gooarchy" else None)
+            create_package(path, name, customer_files if name == "gooarchy" else OTHER_FILES.get(name))
             records.append((name, VERSION, filename))
             packages.append({
                 "name": name,
@@ -537,9 +566,15 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
 class CustomerCheckFindingTests(SignAndUploadTests):
     """The same signed transfer, with a skill that points at things customers do not have."""
 
-    customer_files = {**CUSTOMER_FILES, SKILL: CUSTOMER_FILES[SKILL] + b"\n".join(DEAD_REFERENCES)}
+    customer_files = {**CUSTOMER_FILES, FETCH: FETCH_SCRIPT,
+                      SKILL: CUSTOMER_FILES[SKILL] + b"Open http://1.1.1.1/help\n" + b"\n".join(DEAD_REFERENCES)}
 
     def test_findings_refuse_upload(self) -> None:
+        web = HTTPServer(("127.0.0.1", 0), PublicWeb)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        self.base_env.update(http_proxy=f"http://127.0.0.1:{web.server_port}", no_proxy="")
         self.release_notes.write_text("Fixes art_89abcdef.\n")
         checked = self.check(self.signed_primary)
         self.assertNotEqual(checked.returncode, 0)
@@ -547,6 +582,7 @@ class CustomerCheckFindingTests(SignAndUploadTests):
         rows = [row for archive in receipt["archives"] for row in archive["findings"]]
         findings = {(row["file"], row["quote"]) for row in rows + receipt["publication"]["findings"]}
         self.assertEqual(findings, {(SKILL, quote) for quote in DEAD_REFERENCES.values()}
+                         | {(FETCH, "http://1.1.1.1/refused-comment"), (FETCH, "http://1.1.1.1/refused-message")}
                          | {("release-notes", "art_89abcdef")})
         self.assert_refused(self.upload(self.signed_primary, customer_check="saved"), "receipt is not clean")
 

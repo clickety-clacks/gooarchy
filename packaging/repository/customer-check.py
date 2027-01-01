@@ -44,16 +44,24 @@ FENCE = re.compile(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$", re.M | re.S)
 SPAN = re.compile(r"(?<!`)`([^`]+)`(?!`)")
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 NAMED = re.compile(r"\b(skill|role|rule|bundle)\s+[`\"]([a-z][a-z0-9-]*)[`\"]|[`\"]([a-z][a-z0-9-]*)[`\"]\s+(skill|role|rule|bundle)\b")
-PLACEHOLDER = re.compile(r"<[^>]*>|\$|\{[^}]*\}|%[a-zA-Z]|\.\.\.|…|\bNAME\b")
+PLACEHOLDER = re.compile(r"<[^>]*>|\$|\{[^}]*\}|%[a-zA-Z](?![0-9A-Fa-f])|\.\.\.|…|\bNAME\b")
 DOC_FILE = re.compile(r"(?:[\w.@+-]+/)*[\w.@+-]+\.(?:md|txt|sh|py|qml|js|json|toml|patch)|(?:[\w.@+-]+/)+|(?:\./|\.\./)[\w./@+-]+")
-RUN = re.compile(r"\b(?:[Rr]un|[Tt]ry|[Uu]se)\s+`?(" + OWN + r"[a-z0-9_-]*(?:\s+(?:-[a-z]\b|--[a-z][a-z0-9-]*|[a-z][a-z-]*))*)")
+RUN = re.compile(r"\b(?:[Rr]un|[Tt]ry|[Uu]se)\s+`?((?:(?:sudo|env|exec|\w+=\S*)\s+)*" + OWN + r"[a-z0-9_-]*(?:\s+(?:-[a-z]\b|--[a-z][a-z0-9-]*|[a-z][a-z-]*))*)")
 DOC = re.compile(r"\.(?:md|txt|\d\.gz)$|(?:^|/)(?:README|NOTICE)[^/]*$|^" + NOTES + "$")
 # Files that are program code: only what they say to a reader is checked for paths and commands.
 CODE = re.compile(r"\.(?:qml|js|py|sh|h)$")
-SAID = re.compile(r"""^[ \t]*(?:#|//|\*)[^\n]*$|^[^\n]*\b(?:echo|printf|print|die|fail|warn|error|raise|help)\b[^\n]*$"""
-                  r"""|<<-?[ ]*['"]?(\w+)['"]?[^\n]*\n.*?^\s*\1$|\"{3}.*?\"{3}""", re.M | re.S)
+BLOCK = (r"""^[ \t]*(?:#|//|/?\*)[^\n]*$|<<-?[ ]*['"]?(?P<end>\w+)['"]?[^\n]*\n.*?^\s*(?P=end)$"""
+         r"""|\"{3}.*?\"{3}""")
+SAID_BLOCK = re.compile(BLOCK, re.M | re.S)
+MESSAGE = re.compile(r"\b(?:echo|printf|print|die|fail|warn|error|raise|help)\b|(?:^|\s)(?:#|//)\s")
+SAID = re.compile(BLOCK + r"|^[^\n]*(?:" + MESSAGE.pattern + r")[^\n]*$", re.M | re.S)
+# What makes an address one the program requests, and what may stand before a command.
+REQUEST = re.compile(r"\b(?:curl|wget|urlopen|Request|fetch|XMLHttpRequest|requests\.\w+|\w+\.open)\b")
+PREFIX = {"sudo", "env", "exec"}
 # Skills the base system provides: Omarchy, which scottland-omarchy is installed on, ships its own.
 BASE_SKILLS = {"omarchy"}
+# The third-party program that the cua-driver wrapper runs.
+UPSTREAM = "usr/lib/cua-driver/cua-driver-upstream"
 TEXT_RUN = re.compile(rb"[\t\n\x20-\x7e\x80-\xff]{20,}")
 
 
@@ -74,7 +82,7 @@ def skip_reason(name: str) -> str | None:
         return "third-party licence text"
     if re.search(r"\.(?:so[.\d]*|node)$", name):
         return "shared library"
-    if name.endswith("-upstream"):
+    if name == UPSTREAM:
         return "third-party program behind a shipped wrapper"
     return None
 
@@ -132,7 +140,7 @@ class Transfer:
             if not member.isfile():
                 continue
             reason = skip_reason(name)
-            if reason and name.endswith("-upstream"):
+            if name == UPSTREAM:
                 self.programs[absolute] = archive.extractfile(member).read()
             if reason:
                 # One row per directory keeps the kernel and node_modules trees readable.
@@ -202,10 +210,11 @@ class Checker:
         self.findings: list[dict[str, str]] = []
         self.errors: list[str] = []
         self.urls: dict[tuple[str, bool], list[tuple[str, str]]] = {}
-        self.runtime_names: set[str] = set()
-        for text in transfer.texts.values():
+        # Names in the home-directory paths each package gives for itself.
+        self.runtime_names: dict[str, set[str]] = {}
+        for (package, _), text in transfer.texts.items():
             for path in re.findall(r"(?:~|\$\{?XDG_\w+[^/\s`]*|\$HOME)/[^\s`\"'()]+", text):
-                self.runtime_names.update(part for part in path.split("/")[1:] if part)
+                self.runtime_names.setdefault(package, set()).update(part for part in path.split("/")[1:] if part)
 
     def find(self, where: tuple[str, str], quote: str, reason: str) -> None:
         row = {"package": where[0], "file": where[1], "quote": quote, "reason": reason}
@@ -223,11 +232,14 @@ class Checker:
     def check_text(self, where: tuple[str, str], text: str) -> None:
         for match in RECORD.finditer(text):
             self.find(where, match.group(), "internal record identifier")
-        code = not DOC.search(where[1]) and (CODE.search(where[1]) or text.startswith("#!"))
+        code = not DOC.search(where[1]) and bool(CODE.search(where[1]) or text.startswith("#!"))
         # XML document types and namespaces are identifiers, not links.
-        for match in URL.finditer(re.sub(r"<!DOCTYPE[^>]*>|xmlns[:\w]*=\S+", "", text)):
+        linked = re.sub(r"<!DOCTYPE[^>]*>|xmlns[:\w]*=\S+", "", text)
+        said = [match.span() for match in SAID_BLOCK.finditer(linked)] if code else []
+        for match in URL.finditer(linked):
             url = match.group().rstrip(".,;:*")
-            self.check_url(where, self.requested(text, url) if code else url, code)
+            request = code and not any(a <= match.start() < b for a, b in said) and self.is_request(linked, match.start())
+            self.check_url(where, self.requested(linked, url) if request else url, request)
         for match in RUN.finditer(text):
             self.check_command(where, match[1].split(), prose=True)
         if code:
@@ -262,6 +274,18 @@ class Checker:
                 for span in SPAN.findall(line):
                     self.check_code(where, span, span=True)
 
+    def is_request(self, text: str, start: int) -> bool:
+        """Whether the program itself asks for this address, rather than showing it to a reader."""
+        line = text[text.rfind("\n", 0, start) + 1:].split("\n", 1)[0]
+        before = text[text.rfind("\n", 0, start) + 1:start]
+        if MESSAGE.search(before):
+            return False
+        if REQUEST.search(line):
+            return True
+        name = re.search(r"(\w+)\s*[=:]\s*[\"'`]?$", before)
+        return bool(name) and any(REQUEST.search(row) and re.search(r"\b" + name[1] + r"\b", row)
+                                  for row in text.splitlines())
+
     def requested(self, text: str, url: str) -> str:
         """The address a program requests: a base it keeps in a variable, plus the file it asks for."""
         if url.endswith("?"):
@@ -282,8 +306,8 @@ class Checker:
             address = None
         if host == "localhost" or address is not None and address.is_loopback:
             return  # The customer's own machine.
-        if address is not None:
-            self.find(where, url, "address is not a public web page")
+        if address is not None and not address.is_global:
+            self.find(where, url, "address is on a private network")
             return
         self.urls.setdefault((url, request), []).append(where)
 
@@ -327,7 +351,7 @@ class Checker:
         suffix = "/" + clean.replace("../", "")
         if beside in self.transfer.paths or any(p.endswith(suffix) for p in self.transfer.owned.get(where[0], ())):
             return
-        if clean in self.runtime_names:
+        if clean in self.runtime_names.get(where[0], ()):
             return
         self.find(where, path, "no package in this transfer provides this path")
 
@@ -339,8 +363,7 @@ class Checker:
             words = shlex.split(code, comments=True)
         except ValueError:
             words = code.split()
-        while words and re.match(r"\w+=", words[0]):
-            words.pop(0)
+        words = self.unprefixed(words)
         if not words:
             return
         script = words[1] if words[0] in ("python3", "bash", "sh", "node") and len(words) > 1 else words[0]
@@ -353,12 +376,23 @@ class Checker:
         for part in re.split(r"[|;&]+|(?<=\s)--(?=\s)|\$\(", code):
             self.check_command(where, part.split())
 
+    def unprefixed(self, words: list[str]) -> list[str]:
+        """The command itself, without sudo, env, exec and variable assignments in front."""
+        words = list(words)
+        while words and (words[0] in PREFIX or re.match(r"\w+=", words[0])):
+            if words.pop(0) in PREFIX:
+                while words and words[0].startswith("-"):
+                    if words.pop(0) in ("-u", "-g", "-a", "-C"):  # These take a value.
+                        words[:1] = []
+        return words
+
     def check_command(self, where: tuple[str, str], words: list[str], prose: bool = False) -> None:
+        quote = " ".join(words)
+        words = self.unprefixed(words)
         if not words or not OWN_NAME.fullmatch(words[0]):
             return
         name, arguments = words[0], words[1:]
         transfer = self.transfer
-        quote = " ".join(words)
         if not transfer.command(name):
             known = name in transfer.packages or name in transfer.skills or any(
                 posixpath.basename(p).split(".")[0] == name for p in transfer.paths)
@@ -369,7 +403,8 @@ class Checker:
             if arguments[0] != "help":
                 name = f"{name}-{arguments.pop(0)}"
                 if not transfer.command(name):
-                    self.find(where, quote, f"{name} is not in the packages")
+                    if not prose:  # "Run gooarchy to start" names no tool.
+                        self.find(where, quote, f"{name} is not in the packages")
                     return
         text = transfer.help(transfer.command(name))
         wanted = [f for f in FLAG.findall(" ".join(arguments)) if f not in ("--help", "--version")]
