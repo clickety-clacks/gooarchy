@@ -258,6 +258,10 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         run(["git", "-C", str(self.checkout), "commit", "-qm", "signer fixture source"])
         self.commit = run(["git", "-C", str(self.checkout), "rev-parse", "HEAD"]).stdout.strip()
         self.tree = run(["git", "-C", str(self.checkout), "rev-parse", "HEAD^{tree}"]).stdout.strip()
+        self.create_transfer(self.customer_files)
+
+    def create_transfer(self, customer_files: dict[str, bytes]) -> None:
+        """Build the unsigned transfer from this checkout, with these customer-facing gooarchy files."""
         self.bundle.mkdir()
         payload = self.bundle / "payload"
         payload.mkdir()
@@ -266,7 +270,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         for name in REQUIRED:
             filename = f"{name}-{VERSION}-any.pkg.tar.zst"
             path = payload / filename
-            create_package(path, name, self.customer_files if name == "gooarchy" else None)
+            create_package(path, name, customer_files if name == "gooarchy" else None)
             records.append((name, VERSION, filename))
             packages.append({
                 "name": name,
@@ -437,6 +441,50 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         uploaded = self.upload(self.signed_primary, customer_check="saved")
         self.assertEqual(uploaded.returncode, 0, uploaded.stderr)
         self.assertTrue(self.latest())
+
+    def test_uploader_fixes_an_internal_reference_found_by_the_customer_check_then_publishes(self) -> None:
+        """Uploader journey: check the built transfer, get refused, rewrite the passage, rebuild, publish."""
+        leaked = CUSTOMER_FILES[SKILL] + b"Background is in wi_0123abcd.\n"
+        shutil.rmtree(self.bundle)
+        self.create_transfer({**CUSTOMER_FILES, SKILL: leaked})
+        dirty = self.root / "signed-dirty"
+        signed = self.sign("primary", dirty)
+        self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
+
+        checked = self.check(dirty)
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn("wi_0123abcd", checked.stdout + checked.stderr)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["result"], "fail")
+        found = [(archive["package"], row["file"], row["quote"])
+                 for archive in receipt["archives"] for row in archive["findings"]]
+        self.assertEqual(found, [("gooarchy", SKILL, "wi_0123abcd")])
+        self.assertEqual(receipt["publication"]["findings"], [])
+        self.assert_refused(self.upload(dirty, customer_check="saved"), "receipt is not clean")
+        self.assertFalse(self.latest())
+
+        # The passage is rewritten and a new transfer is built and signed; the old receipt no longer applies.
+        shutil.rmtree(self.bundle)
+        self.create_transfer(CUSTOMER_FILES)
+        clean = self.root / "signed-clean"
+        signed = self.sign("primary", clean)
+        self.assertEqual(signed.returncode, 0, signed.stdout + signed.stderr)
+        self.assert_refused(self.upload(clean, customer_check="saved"), "receipt is for a different release manifest_sha256")
+
+        checked = self.check(clean)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["result"], "pass")
+        self.assertEqual([row for archive in receipt["archives"] for row in archive["findings"]], [])
+        uploaded = self.upload(clean, customer_check="saved")
+        self.assertEqual(uploaded.returncode, 0, uploaded.stderr)
+        latest = self.latest()
+        self.assertTrue(latest)
+        published = self.releases / latest / f"gooarchy-{VERSION}-any.pkg.tar.zst"
+        with tarfile.open(published, "r:*") as archive:
+            stream = archive.extractfile(SKILL)
+            assert stream is not None
+            self.assertEqual(stream.read(), CUSTOMER_FILES[SKILL])
 
     def test_upload_failures_never_advance_latest(self) -> None:
         failed_upload = self.upload(self.signed_primary, fail_upload=True)

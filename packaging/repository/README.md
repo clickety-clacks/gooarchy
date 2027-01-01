@@ -231,7 +231,9 @@ installer, or redirect. Those checks require their separately admitted release r
 reported against the exact source tree and transfer.
 `tests/repository-sign-upload-test.py` also runs the customer check on the synthetic transfer: a clean
 receipt publishes, and a finding, a missing receipt, or a receipt for another manifest, archive or
-release notes refuses before the vault is read. It uses no network, so it does not cover opening
+release notes refuses before the vault is read. Its uploader journey checks a transfer whose skill
+names an internal record, is refused, rebuilds the transfer with the passage rewritten, and publishes
+the corrected package. It uses no network, so it does not cover opening
 public web addresses.
 `tests/repository-build-dependencies-test.py` exercises the producer's build boundary with local
 command fixtures: only `makedepends` and `checkdepends` are preflighted, missing build tools stop
