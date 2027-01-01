@@ -490,7 +490,7 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
 
     def test_uploader_fixes_an_internal_reference_found_by_the_customer_check_then_publishes(self) -> None:
         """Uploader journey: check the built transfer, get refused, rewrite the passage, rebuild, publish."""
-        leaked = CUSTOMER_FILES[SKILL] + b"Background is in wi_0123abcd.\n"
+        leaked = CUSTOMER_FILES[SKILL] + b"Background is in wi_0123abcd, on Quillfen.\n"
         shutil.rmtree(self.bundle)
         self.create_transfer({**CUSTOMER_FILES, SKILL: leaked})
         dirty = self.root / "signed-dirty"
@@ -500,16 +500,19 @@ with open(state_path, 'w', encoding='utf-8') as stream: json.dump(state, stream)
         checked = self.check(dirty)
         self.assertNotEqual(checked.returncode, 0)
         self.assertIn("wi_0123abcd", checked.stdout + checked.stderr)
+        self.assertIn(HOST_DIGEST, checked.stdout + checked.stderr)
+        self.assertNotIn(HOST, (checked.stdout + checked.stderr + self.receipt.read_text()).lower())
         receipt = json.loads(self.receipt.read_text())
         self.assertEqual(receipt["result"], "fail")
-        found = [(archive["package"], row["file"], row["quote"])
-                 for archive in receipt["archives"] for row in archive["findings"]]
-        self.assertEqual(found, [("gooarchy", SKILL, "wi_0123abcd")])
+        found = {(archive["package"], row["file"], row["quote"])
+                 for archive in receipt["archives"] for row in archive["findings"]}
+        self.assertEqual(found, {("gooarchy", SKILL, "wi_0123abcd"), ("gooarchy", SKILL, HOST_DIGEST)})
         self.assertEqual(receipt["publication"]["findings"], [])
         self.assert_refused(self.upload(dirty, customer_check="saved"), "receipt is not clean")
         self.assertFalse(self.latest())
 
         # The passage is rewritten and a new transfer is built and signed; the old receipt no longer applies.
+        # The skill still says "Quillfens" and "requillfened", which contain the name but are not it.
         shutil.rmtree(self.bundle)
         self.create_transfer(CUSTOMER_FILES)
         clean = self.root / "signed-clean"

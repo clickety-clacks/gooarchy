@@ -242,7 +242,7 @@ reported against the exact source tree and transfer.
 `tests/repository-sign-upload-test.py` also runs the customer check on the synthetic transfer: a clean
 receipt publishes, and a finding, a missing receipt, or a receipt for another manifest, archive or
 release notes refuses before the vault is read. Its uploader journey checks a transfer whose skill
-names an internal record, is refused, rebuilds the transfer with the passage rewritten, and publishes
+names an internal record and a machine name, is refused, rebuilds the transfer with the passage rewritten, and publishes
 the corrected package. Machine names are tested with a synthetic name, whose digest the test adds to its
 copy of the check. A local stand-in answers for public web
 addresses; the test opens no real ones.
