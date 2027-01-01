@@ -38,6 +38,10 @@ retains packages that were not rebuilt, and creates the next unsigned `gooarchy.
 the configured public key and fingerprint. It does not read signing credentials, make signatures,
 or upload files.
 
+makepkg writes the build and recipe directories into each package's public `.BUILDINFO`, so the
+producer always works in a private `/var/tmp/gooarchy-produce.XXXXXX` directory, whatever `TMPDIR`
+or `BUILDDIR` is set to. A `linux-gooarchy` build needs at least 35 GiB free there.
+
 To import a built Flavorings package, pass the archive for the tag pinned by the current recipe:
 
 ```sh
