@@ -63,13 +63,11 @@ to open Ask directly. Omarchy-adapter sessions keep their own shortcut setup.
 
 ## Testing
 
-`tests/ask-harness-e2e.py` runs Ask, Settings and first-login in a private
-headless Wayfire session. On an isolated test machine with Wayfire, Quickshell,
-Python, Cargo, Node.js, npm and flock installed, run the suite from the repository root:
-
-```sh
-tests/ask-harness-e2e.py -v
-```
+The test suite is in the source repository, not in the installed package:
+[ask-harness-e2e.py](https://github.com/clickety-clacks/gooarchy/blob/main/tests/ask-harness-e2e.py)
+runs Ask, Settings and first-login in a private headless Wayfire session. Run that
+script with `-v` from a source checkout, on an isolated test machine with Wayfire,
+Quickshell, Python, Cargo, Node.js, npm and flock installed.
 
 The suite builds the settings command and installs the locked bridge dependencies
 in scratch storage. Prompt journeys run the desktop entry’s `gooarchy-ask` command

@@ -109,6 +109,58 @@ for each package and `gooarchy.db`, then writes a separate signature receipt bin
 the manifest SHA-256 and signer role. It never calls GitHub. A backup signature transfer still
 requires the independently qualified primary uploader below to publish it.
 
+## Customer check
+
+Before upload, run the customer check on the signed transfer and the release notes:
+
+```sh
+packaging/repository/customer-check.py check \
+  --signed-bundle /path/to/new-signed-transfer \
+  --manifest-sha256 <64-hex-manifest-sha256> \
+  --release-notes /path/to/approved-release-notes.md \
+  --receipt /path/outside/the/checkout/customer-check.json
+```
+
+It needs `zstd` and public web access. It verifies the transfer, then reads the customer-facing
+text in every listed archive and the release notes: skills, docs, man pages, notices, desktop files,
+configuration, install scripts, the text of shipped scripts, and the usage text inside compiled
+programs. It never runs a shipped program. It prints each finding and exits nonzero when there is
+one. It reports:
+
+- internal record identifiers;
+- web addresses that do not open without signing in, are on a private network, or are IP addresses;
+- paths under `/usr`, `/etc` or `/opt` with one of our names in them, and relative file paths in docs,
+  that the packages do not provide;
+- our commands, subcommands and flags that the shipped command does not offer, and `make` targets
+  without a shipped Makefile;
+- skill, role, rule and bundle names that the packages do not contain.
+
+These are not findings, by rule:
+
+- Placeholders: `<name>`, `$VAR`, `{x}`, `...`, `%a` and `NAME`.
+- Paths without one of our names, which belong to the base system, and files under `~` or an XDG
+  directory, which the product creates as it runs. A bare file name counts as such a file when the
+  packages also give its full path there.
+- `/usr/bin` names of `tools/base` programs, which installing the package links, and targets of shipped
+  symbolic links.
+- Loopback addresses and reserved example domains.
+- Addresses that program code requests, when a public server answers 400, 403, 405 or 429: it wants
+  the program's own request. Links in docs, configuration and help get no such allowance.
+- In program code, paths and commands outside comments, messages and help text.
+- The `omarchy` skill, which Omarchy itself provides.
+
+It does not read package build metadata, licence texts, kernel build trees, third-party library code,
+shared libraries, images, the packaged source bundle, or the third-party `cua-driver-upstream`
+program. The receipt lists every file read and, with the reason, what was skipped.
+
+Clear a finding by rewriting the passage and building a new transfer. Only the product owner adds
+exceptions, in `packaging/repository/customer-check-allowlist.json`; each entry names the `package`,
+`file`, `quote`, `reason` and `approved_by`. The list starts empty.
+
+The receipt records the manifest SHA-256, source commit and tree, every archive's SHA-256, the
+release-notes SHA-256, the files read, and the findings. It is private: keep it outside the checkout,
+and never attach it to a release or quote it in public text.
+
 ## Upload
 
 Only a separately qualified primary uploader runs this operation, regardless of which authorized
@@ -127,8 +179,12 @@ GOOARCHY_RELEASE_UPLOAD_TOKEN_REF='op://<approved-vault>/<repo-scoped-upload-tok
 packaging/repository/upload.sh --uploader-role primary \
   --signed-bundle /path/to/new-signed-transfer \
   --release-notes /path/to/approved-release-notes.md \
-  --manifest-sha256 <64-hex-manifest-sha256>
+  --manifest-sha256 <64-hex-manifest-sha256> \
+  --customer-check-receipt /path/outside/the/checkout/customer-check.json
 ```
+
+Upload refuses, before it reads the token, when the customer check receipt is missing, is not clean,
+or was written for a different manifest, set of archives, or release notes.
 
 The required UTF-8 release-notes file becomes the public release description exactly as supplied.
 Write it in product terms, report observed failures plainly, and identify behavior that remains
@@ -168,6 +224,10 @@ package and the database, and refusal to advance latest after an incomplete uplo
 readback. It does not exercise a real Arch build, 1Password, GitHub, the production signing key,
 installer, or redirect. Those checks require their separately admitted release route and must be
 reported against the exact source tree and transfer.
+`tests/repository-sign-upload-test.py` also runs the customer check on the synthetic transfer: a clean
+receipt publishes, and a finding, a missing receipt, or a receipt for another manifest, archive or
+release notes refuses before the vault is read. It uses no network, so it does not cover opening
+public web addresses.
 `tests/repository-build-dependencies-test.py` exercises the producer's build boundary with local
 command fixtures: only `makedepends` and `checkdepends` are preflighted, missing build tools stop
 before makepkg runs, and the build invocation does not ask pacman to install runtime dependencies.
