@@ -3,4 +3,5 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 bash "$root/tests/install-git-preflight-test.sh"
+bash "$root/tests/agentd-package-e2e.sh"
 exec "$root/tests/vm/run.sh" all
