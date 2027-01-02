@@ -262,7 +262,7 @@ export TEST_SOURCE_ROOT=$tmp/scottland-source
 export TEST_SOURCE_MANIFEST=$tmp/scottland-source/Cargo.toml
 export TEST_QUERY_FIXTURE="$repo_root/tests/fixtures/pacman-query.sh"
 export TEST_INSTALLED_PACKAGES="$tmp/installed.tsv"
-export TEST_CORE_VERSION=0.4.18.r1234.gaccbaf2.wf0.12.0-9
+export TEST_CORE_VERSION=0.4.18.r1234.geeb4042.wf0.12.0-9
 : >"$TEST_INSTALLED_PACKAGES"
 : >"$TEST_BUILD_CALLS"
 : >"$GOOARCHY_INSTALL_LOG_FILE"
@@ -283,16 +283,16 @@ reject_pair() {
   grep -Fq "$expected" "$tmp/rejection.out" || { cat "$tmp/rejection.out" >&2; return 1; }
 }
 
-TEST_SUNLIGHT_VERSION=0.4.18.r1234.gaccbaf2.wf0.11.0-9 reject_pair 'requires a repository Sunlight package matching Core'
-TEST_CORE_VERSION=0.4.18.r1234.gb025160.wf0.12.0-9 reject_pair 'requires a repository Core package built from its pinned source'
-TEST_CORE_VERSION=0.4.18.r1234.gaccbaf2.wf0.12.0-8 reject_pair 'requires a repository Core package built from its pinned source'
+TEST_SUNLIGHT_VERSION=0.4.18.r1234.geeb4042.wf0.11.0-9 reject_pair 'requires a repository Sunlight package matching Core'
+TEST_CORE_VERSION=0.4.18.r1234.gaccbaf2.wf0.12.0-9 reject_pair 'requires a repository Core package built from its pinned source'
+TEST_CORE_VERSION=0.4.18.r1234.geeb4042.wf0.12.0-8 reject_pair 'requires a repository Core package built from its pinned source'
 
 run_packaging repository
 grep -Fq "Warning: the installer checkout's Git commit is unreadable; treating it as different from published source commit" \
   "$GOOARCHY_STATE/reports.log"
 grep -Fqx 'GOOARCHY_CHECKOUT_COMMIT=unknown' "$GOOARCHY_STATE/repository-plan.sh"
 grep -Fqx 'GOOARCHY_BUILD_LOCAL_GOOARCHY=1' "$GOOARCHY_STATE/repository-plan.sh"
-grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.gaccbaf2.wf0.12.0-9' \
+grep -Fqx 'GOOARCHY_SCOTTLAND_SUNLIGHT_TARGET=gooarchy/scottland-sunlight=0.4.18.r1234.geeb4042.wf0.12.0-9' \
   "$GOOARCHY_STATE/repository-plan.sh"
 
 run_packaging gooarchy
@@ -395,6 +395,7 @@ v0.4.18-rc6 0.4.18.r1234.ge86745f.wf0.12.0-9
 v0.4.18-rc7 0.4.18.r1234.g35ee26c.wf0.12.0-9
 v0.4.18-rc8 0.4.18.r1234.gb025160.wf0.12.0-9
 v0.4.18-rc9 0.4.18.r1234.gaccbaf2.wf0.12.0-9
+v0.4.18-rc10 0.4.18.r1234.geeb4042.wf0.12.0-9
 PAIRS
 set_pin v0.4.13-rc2
 TEST_CORE_VERSION=0.4.13-1 reject_pair 'requires repository scottland 0.4.13-2'
